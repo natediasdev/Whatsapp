@@ -1,0 +1,196 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Bot,
+  Calendar,
+  Kanban,
+  LayoutDashboard,
+  LogOut,
+  MessageSquare,
+  Settings,
+  Smartphone,
+  Sparkles,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { createClient } from "@/lib/supabase/client";
+import { Badge } from "@/components/ui/badge";
+
+interface AppSidebarProps {
+  companyName: string;
+  userName: string;
+  whatsappConnected: boolean;
+  urgentCount?: number;
+}
+
+const navItems = [
+  {
+    href: "/dashboard/conversations",
+    label: "Conversas",
+    icon: MessageSquare,
+  },
+  {
+    href: "/dashboard",
+    label: "Dashboard",
+    icon: LayoutDashboard,
+    exact: true,
+  },
+  {
+    href: "/dashboard/crm",
+    label: "CRM Kanban",
+    icon: Kanban,
+  },
+  {
+    href: "/dashboard/agenda",
+    label: "Agenda",
+    icon: Calendar,
+  },
+  {
+    href: "/dashboard/agent",
+    label: "Configurar IA",
+    icon: Bot,
+  },
+  {
+    href: "/dashboard/whatsapp",
+    label: "WhatsApp",
+    icon: Smartphone,
+  },
+];
+
+export function AppSidebar({
+  companyName,
+  userName,
+  whatsappConnected,
+  urgentCount = 0,
+}: AppSidebarProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+
+  async function handleSignOut() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push("/auth/login");
+    router.refresh();
+  }
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex md:w-60 md:flex-col border-r border-border bg-card/60 shrink-0">
+        <div className="flex h-14 items-center gap-2.5 border-b border-border px-4">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/15 text-primary border border-primary/30">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold tracking-tight">
+              AI WORKFORK OS
+            </p>
+            <p className="truncate text-[11px] text-muted-foreground">
+              {companyName}
+            </p>
+          </div>
+        </div>
+
+        <div className="px-3 pt-3">
+          <div className="flex items-center justify-between rounded-lg border border-border bg-background/60 px-2.5 py-1.5 text-xs">
+            <span className="text-muted-foreground">WhatsApp</span>
+            <Badge variant={whatsappConnected ? "ai" : "destructive"}>
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  whatsappConnected ? "bg-emerald-400" : "bg-red-400"
+                )}
+              />
+              {whatsappConnected ? "Conectado" : "Offline"}
+            </Badge>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-3">
+          {navItems.map((item) => {
+            const isActive = item.exact
+              ? pathname === item.href
+              : pathname.startsWith(item.href);
+            const Icon = item.icon;
+            const showUrgent =
+              item.href === "/dashboard/conversations" && urgentCount > 0;
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  isActive
+                    ? "bg-primary/15 text-primary border border-primary/25"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </span>
+                {showUrgent && (
+                  <Badge variant="urgent">{urgentCount}</Badge>
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-border p-3 space-y-2">
+          <div className="flex items-center justify-between px-2">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium">{userName}</p>
+              <p className="text-[11px] text-muted-foreground">Operador</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Sair"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 flex h-14 items-center justify-around border-t border-border bg-card/95 backdrop-blur px-2">
+        {navItems.slice(0, 5).map((item) => {
+          const isActive = item.exact
+            ? pathname === item.href
+            : pathname.startsWith(item.href);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                "flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium",
+                isActive ? "text-primary" : "text-muted-foreground"
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{item.label.split(" ")[0]}</span>
+            </Link>
+          );
+        })}
+        <Link
+          href="/dashboard/whatsapp"
+          className={cn(
+            "flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium",
+            pathname.startsWith("/dashboard/whatsapp")
+              ? "text-primary"
+              : "text-muted-foreground"
+          )}
+        >
+          <Settings className="h-4 w-4" />
+          <span>Config</span>
+        </Link>
+      </nav>
+    </>
+  );
+}

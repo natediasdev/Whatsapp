@@ -1,0 +1,48 @@
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { AppSidebar } from "@/components/layout/app-sidebar";
+
+export default async function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    redirect("/auth/login");
+  }
+
+  const { data: profile } = await supabase
+    .from("users")
+    .select("full_name, company_id, companies(name, whatsapp_connected)")
+    .eq("id", user.id)
+    .single();
+
+  const companyData = Array.isArray(profile?.companies)
+    ? profile?.companies[0]
+    : profile?.companies;
+
+  const { count: urgentCount } = await supabase
+    .from("conversations")
+    .select("id", { count: "exact", head: true })
+    .eq("is_urgent", true)
+    .neq("status", "closed");
+
+  return (
+    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
+      <AppSidebar
+        companyName={companyData?.name ?? "Minha Empresa"}
+        userName={profile?.full_name ?? user.email ?? "Operador"}
+        whatsappConnected={Boolean(companyData?.whatsapp_connected)}
+        urgentCount={urgentCount ?? 0}
+      />
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden pb-14 md:pb-0">
+        {children}
+      </main>
+    </div>
+  );
+}
