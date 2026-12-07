@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Info, MessageSquare } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { splitContactLead } from "@/lib/supabase/relations";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { AiControlBanner } from "@/components/chat/ai-control-banner";
 import { MessageThread } from "@/components/chat/message-thread";
@@ -87,20 +88,20 @@ export function ConversationsWorkspace({
 
           // Se for INSERT de uma nova conversa, busca com contact e lead populados
           if (payload.eventType === "INSERT") {
-            const { data: fullConv } = await supabase
+            const { data: fullConv, error } = await supabase
               .from("conversations")
-              .select("*, contact:contacts(*), lead:leads(*)")
+              .select("*, contact:contacts(*, lead:leads(*))")
               .eq("id", updated.id)
               .single();
 
+            if (error) {
+              console.error("Falha ao hidratar conversa:", error);
+              return;
+            }
+
             if (!fullConv) return;
 
-            const contact = Array.isArray(fullConv.contact)
-              ? fullConv.contact[0]
-              : fullConv.contact;
-            const lead = Array.isArray(fullConv.lead)
-              ? (fullConv.lead[0] ?? null)
-              : (fullConv.lead ?? null);
+            const { contact, lead } = splitContactLead(fullConv.contact);
 
             const hydrated = {
               ...fullConv,
