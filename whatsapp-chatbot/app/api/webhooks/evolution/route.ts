@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { runGeminiAgent } from "@/lib/gemini/agent";
+
+export const maxDuration = 60;
 
 interface EvolutionWebhookPayload {
   event?: string;
@@ -57,6 +60,7 @@ export async function POST(request: Request) {
 
     const phone = remoteJid.replace(/@s\.whatsapp\.net$/, "");
     const fromMe = Boolean(payload.data.key.fromMe);
+    const externalMessageId = payload.data.key.id ?? null;
     const instanceName = payload.instance;
 
     if (!instanceName) {
@@ -76,7 +80,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
     }
 
-    // 2. Upsert do contato
+    // 2. Idempotência: evita duplicar mensagens já persistidas (inclui o eco
+    // fromMe=true das mensagens enviadas pelo painel e pela própria IA).
+    if (externalMessageId) {
+      const { data: existingMessage } = await supabase
+        .from("messages")
+        .select("id")
+        .eq("company_id", company.id)
+        .eq("external_message_id", externalMessageId)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingMessage) {
+        return NextResponse.json({ ignored: "duplicate" });
+      }
+    }
+
+    // 3. Upsert do contato
     const { data: contact, error: contactError } = await supabase
       .from("contacts")
       .upsert(
@@ -96,7 +116,7 @@ export async function POST(request: Request) {
       throw contactError ?? new Error("Falha ao criar contato");
     }
 
-    // 3. Garante lead inicial no CRM
+    // 4. Garante lead inicial no CRM
     await supabase.from("leads").upsert(
       {
         company_id: company.id,
@@ -106,7 +126,7 @@ export async function POST(request: Request) {
       { onConflict: "company_id,contact_id", ignoreDuplicates: true }
     );
 
-    // 4. Upsert da conversa
+    // 5. Upsert da conversa
     const { data: conversation, error: convError } = await supabase
       .from("conversations")
       .upsert(
@@ -123,17 +143,49 @@ export async function POST(request: Request) {
       throw convError ?? new Error("Falha ao obter conversa");
     }
 
-    // 5. Salva a mensagem (trigger no PostgreSQL atualiza métricas da Fase 1.5)
-    await supabase.from("messages").insert({
-      company_id: company.id,
-      conversation_id: conversation.id,
-      sender_type: fromMe ? "human" : "contact",
-      content: text,
-      external_message_id: payload.data.key.id ?? null,
-    });
+    // 6. Salva a mensagem (trigger no PostgreSQL atualiza métricas da Fase 1.5)
+    const { data: insertedMessage, error: messageError } = await supabase
+      .from("messages")
+      .insert({
+        company_id: company.id,
+        conversation_id: conversation.id,
+        sender_type: fromMe ? "human" : "contact",
+        content: text,
+        external_message_id: externalMessageId,
+      })
+      .select("id")
+      .single();
 
-    // Nota: Na Fase 2, se !fromMe && conversation.agent_enabled === true,
-    // o orquestrador Gemini será acionado aqui.
+    if (messageError || !insertedMessage) {
+      throw messageError ?? new Error("Falha ao salvar mensagem");
+    }
+
+    // 7. Colaboradora Digital: só responde mensagens recebidas com a IA ativa.
+    if (!fromMe && conversation.agent_enabled) {
+      try {
+        const agentResult = await runGeminiAgent({
+          conversationId: conversation.id,
+          triggerMessageId: insertedMessage.id,
+        });
+
+        return NextResponse.json({
+          ok: true,
+          conversationId: conversation.id,
+          agentEnabled: conversation.agent_enabled,
+          agent: agentResult,
+        });
+      } catch (agentError) {
+        // A falha da IA nunca deve fazer a Evolution reenviar o webhook.
+        console.error("[Evolution Webhook][Gemini Agent]", agentError);
+
+        return NextResponse.json({
+          ok: true,
+          conversationId: conversation.id,
+          agentEnabled: conversation.agent_enabled,
+          agent: { status: "failed", reason: "unexpected_error" },
+        });
+      }
+    }
 
     return NextResponse.json({
       ok: true,

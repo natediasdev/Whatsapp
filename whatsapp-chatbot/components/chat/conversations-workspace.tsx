@@ -72,22 +72,59 @@ export function ConversationsWorkspace({
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "conversations" },
-        (payload) => {
+        async (payload) => {
           const updated = payload.new as Conversation;
           if (!updated?.id) return;
+
+          const sortConversations = (list: ConversationWithRelations[]) =>
+            [...list].sort((a, b) => {
+              if (a.is_urgent !== b.is_urgent) return a.is_urgent ? -1 : 1;
+              return (
+                new Date(b.last_message_at).getTime() -
+                new Date(a.last_message_at).getTime()
+              );
+            });
+
+          // Se for INSERT de uma nova conversa, busca com contact e lead populados
+          if (payload.eventType === "INSERT") {
+            const { data: fullConv } = await supabase
+              .from("conversations")
+              .select("*, contact:contacts(*), lead:leads(*)")
+              .eq("id", updated.id)
+              .single();
+
+            if (!fullConv) return;
+
+            const contact = Array.isArray(fullConv.contact)
+              ? fullConv.contact[0]
+              : fullConv.contact;
+            const lead = Array.isArray(fullConv.lead)
+              ? (fullConv.lead[0] ?? null)
+              : (fullConv.lead ?? null);
+
+            const hydrated = {
+              ...fullConv,
+              contact,
+              lead,
+            } as ConversationWithRelations;
+
+            setConversations((prev) => {
+              if (prev.some((c) => c.id === hydrated.id)) {
+                return sortConversations(
+                  prev.map((c) => (c.id === hydrated.id ? hydrated : c))
+                );
+              }
+              return sortConversations([hydrated, ...prev]);
+            });
+            return;
+          }
 
           setConversations((prev) => {
             const exists = prev.some((c) => c.id === updated.id);
             if (!exists) return prev;
-            return prev
-              .map((c) => (c.id === updated.id ? { ...c, ...updated } : c))
-              .sort((a, b) => {
-                if (a.is_urgent !== b.is_urgent) return a.is_urgent ? -1 : 1;
-                return (
-                  new Date(b.last_message_at).getTime() -
-                  new Date(a.last_message_at).getTime()
-                );
-              });
+            return sortConversations(
+              prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c))
+            );
           });
         }
       )

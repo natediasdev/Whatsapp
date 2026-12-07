@@ -1,0 +1,268 @@
+# Documentação Técnica — AI WORKFORK OS
+
+Documentação técnica completa para onboarding imediato de desenvolvedores e agentes de engenharia, cobrindo arquitetura, banco de dados, fluxos operacionais, dependências, ambiente e roadmap do **AI WORKFORK OS** (`whatsapp-chatbot`).
+
+---
+
+## 1. Arquitetura Geral
+
+O **AI WORKFORK OS** utiliza uma arquitetura **monolítica modular** sobre **Next.js 16.5 (App Router)** + **Supabase**, sem microserviços ou filas externas.
+
+### Princípios Arquiteturais
+1. **Backend integrado ao Next.js:** Webhooks da Evolution API, envio de mensagens e orquestração da IA rodam em Route Handlers (`/api/*`) e Server Actions (`actions.ts`).
+2. **Multi-tenancy via Row Level Security (RLS):** Todas as tabelas de negócio possuem `company_id` e são isoladas no PostgreSQL pela função `get_user_company_id()`.
+3. **Admin Client restrito:** `createAdminClient()` (`SUPABASE_SERVICE_ROLE_KEY`) é usado apenas em webhooks e rotinas de IA server-side, nunca em Client Components.
+4. **Realtime Nativo:** O frontend assina `postgres_changes` do Supabase em `conversations` (`INSERT` e `UPDATE`) e `messages` (`INSERT`) para atualização instantânea sem refresh.
+5. **Renderização Dinâmica:** Rotas autenticadas (`/dashboard/*`) usam `export const dynamic = "force-dynamic"`, e componentes de data/hora (`RelativeTime`, `ClockTime`) renderizam apenas após montagem no cliente para evitar erros de prerender e hydration mismatch.
+
+---
+
+## 2. Diagrama do Sistema
+
+```mermaid
+flowchart TB
+    subgraph Client["Cliente Final"]
+        WA["WhatsApp"]
+    end
+
+    subgraph External["Integrações Externas"]
+        EVO["Evolution API"]
+        GEM["Google Gemini (@google/genai)"]
+        GCAL["Google Calendar API (Fase 4)"]
+    end
+
+    subgraph NextApp["Next.js 16.5 App Router (Monólito Modular)"]
+        PROXY["proxy.ts\n(Auth Guard /dashboard/*)"]
+        WH["POST /api/webhooks/evolution"]
+        SEND["POST /api/messages/send"]
+        ACTIONS["Server Actions\n(toggleAiControl, resolveUrgency, updateProfile)"]
+        AGENT["lib/gemini/agent.ts\n(Fase 2: Orquestrador + Tools)"]
+        UI["Dashboard UI\n(React 19 + Shadcn UI + Dark Mode)"]
+    end
+
+    subgraph Supa["Supabase"]
+        AUTH["Supabase Auth"]
+        PG[("PostgreSQL + RLS\n+ Triggers + Views")]
+        RT["Supabase Realtime"]
+    end
+
+    WA <-->|"Mensagens"| EVO
+    EVO -->|"messages.upsert"| WH
+    WH -->|"Upsert contact, lead, conv\nInsert message"| PG
+    WH -.->|"Se agent_enabled = true (Fase 2)"| AGENT
+    AGENT <-->|"Contexto + Tools"| PG
+    AGENT <-->|"Function Calling"| GEM
+    AGENT <-->|"Agenda (Fase 4)"| GCAL
+    AGENT -.->|"Envia resposta se agent_enabled = true"| EVO
+
+    UI <-->|"SSR / Auth"| PROXY
+    PROXY <--> AUTH
+    UI <-->|"WebSockets"| RT
+    RT <--> PG
+    UI -->|"Ações humanas"| ACTIONS
+    ACTIONS --> PG
+    UI -->|"Envio manual"| SEND
+    SEND --> PG
+    SEND --> EVO
+```
+
+---
+
+## 3. Estrutura de Pastas
+
+```text
+whatsapp-chatbot/
+├── app/
+│   ├── layout.tsx                        # RootLayout (Dark Mode, fontes do sistema)
+│   ├── globals.css                       # Tailwind v4 + tokens Shadcn UI
+│   ├── page.tsx                          # Redireciona "/" -> "/dashboard/conversations"
+│   ├── auth/
+│   │   └── login/page.tsx                # Tela de login (Supabase Auth)
+│   ├── api/
+│   │   ├── webhooks/evolution/route.ts   # Webhook de entrada da Evolution API
+│   │   └── messages/send/route.ts        # Envio manual de mensagens pelo atendente
+│   └── dashboard/
+│       ├── layout.tsx                    # Shell autenticado (Sidebar + Mobile Nav)
+│       ├── page.tsx                      # Visão operacional (view conversation_analytics_summary)
+│       ├── conversations/
+│       │   ├── page.tsx                  # Inbox 3 colunas (Server Component)
+│       │   └── actions.ts                # Server Actions (Assumir/Devolver IA, Urgência, Perfil)
+│       ├── agent/page.tsx                # Placeholder Fase 2 (/dashboard/agent)
+│       └── whatsapp/page.tsx             # Placeholder painel QR Code (/dashboard/whatsapp)
+├── components/
+│   ├── ui/                               # Primitivos Shadcn UI + client-time.tsx
+│   ├── layout/
+│   │   └── app-sidebar.tsx               # Navegação desktop + bottom bar mobile
+│   └── chat/
+│       ├── conversations-workspace.tsx   # Orquestrador cliente + Supabase Realtime
+│       ├── conversation-list.tsx         # Coluna esquerda (busca, filtros, badges)
+│       ├── ai-control-banner.tsx         # Controle Assumir/Devolver IA + banner Urgente
+│       ├── message-thread.tsx            # Histórico de mensagens
+│       ├── chat-composer.tsx             # Envio manual
+│       └── customer-profile-sidebar.tsx  # Coluna direita (perfil, CRM, memória, analytics)
+├── lib/
+│   ├── evolution/client.ts               # Cliente HTTP para Evolution API (/message/sendText)
+│   ├── gemini/
+│   │   ├── agent.ts                      # Orquestrador (contexto, tools, trava dupla, envio)
+│   │   ├── prompt.ts                     # System instruction com contexto da empresa/cliente
+│   │   └── tools.ts                      # Declarações e execução das tools
+│   ├── supabase/
+│   │   ├── client.ts                     # Browser client (Realtime / Auth client-side)
+│   │   ├── server.ts                     # Server client (SSR / Server Actions)
+│   │   └── admin.ts                      # Service Role client (Webhooks / IA)
+│   ├── types/database.ts                 # Tipagem TypeScript completa das entidades
+│   └── utils.ts                          # Helpers (cn, formatação de data/iniciais)
+├── supabase/
+│   ├── migrations/
+│   │   ├── 0001_initial_schema.sql       # Tabelas, índices, trigger e view analítica
+│   │   └── 0002_rls_policies.sql         # Função get_user_company_id() e políticas RLS
+│   └── seed.sql                          # Seed idempotente para desenvolvimento
+├── proxy.ts                              # Middleware de autenticação Next.js 16.5
+├── next.config.ts                        # Configuração Turbopack (forceWorkerThreads)
+├── components.json                       # Configuração Shadcn UI
+├── .env.example                          # Modelo de variáveis de ambiente
+└── PROJECT_CONTEXT.md                    # Resumo executivo de contexto do produto
+```
+
+---
+
+## 4. Entidades do Banco de Dados (Supabase PostgreSQL)
+
+Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS em `0002_rls_policies.sql`.
+
+| Tabela | Papel | Colunas-Chave |
+| :--- | :--- | :--- |
+| **`companies`** | Tenant raiz (empresa cliente) | `id`, `name`, `slug`, `evolution_instance_name`, `evolution_instance_token`, `whatsapp_connected`, `google_refresh_token`, `google_calendar_id` |
+| **`users`** | Operadores vinculados a `auth.users` | `id`, `company_id`, `full_name`, `email`, `role` (`owner` \| `admin` \| `agent`) |
+| **`contacts`** | Clientes finais no WhatsApp | `id`, `company_id`, `phone`, `name`, `tags` (`TEXT[]`), `notes`, `long_term_memory` — `UNIQUE(company_id, phone)` |
+| **`conversations`** | Thread ativa + controle IA + Analytics | `id`, `company_id`, `contact_id`, `agent_enabled` (`BOOLEAN`), `status` (`open` \| `closed` \| `waiting_human`), `assigned_user_id`, `is_urgent`, `escalation_reason`, `escalated_at`, `waiting_state` (`awaiting_reply` \| `awaiting_customer` \| `idle`), `message_count`, `ai_message_count`, `human_message_count`, `handoff_count`, `avg_response_time_seconds` |
+| **`messages`** | Histórico de mensagens | `id`, `company_id`, `conversation_id`, `sender_type` (`contact` \| `ai` \| `human` \| `system`), `sender_user_id`, `content`, `media_url`, `external_message_id`, `response_time_seconds` |
+| **`leads`** | Card do cliente no CRM Kanban | `id`, `company_id`, `contact_id`, `stage` (`novo_lead` \| `qualificado` \| `proposta` \| `fechado` \| `perdido`), `estimated_value`, `position` — `UNIQUE(company_id, contact_id)` |
+| **`ai_settings`** | Configuração da colaboradora digital | `id`, `company_id` (`UNIQUE`), `company_display_name`, `company_description`, `tone_of_voice`, `services_catalog`, `business_hours`, `system_instructions`, `auto_pause_on_urgent` |
+| **`appointments`** | Compromissos (Google Calendar) | `id`, `company_id`, `contact_id`, `google_event_id`, `title`, `start_time`, `end_time`, `status`, `created_by` (`ai` \| `human`) |
+| **`audit_events`** | Trilha de auditoria (handoffs & urgência) | `id`, `company_id`, `conversation_id`, `actor_type`, `actor_user_id`, `event_type` (`handoff_to_human` \| `handoff_to_ai` \| `notify_human_urgent` \| `urgency_resolved` \| `stage_changed`), `reason`, `metadata` |
+
+### Trigger e View Automáticos
+- **Trigger `trg_update_conversation_on_message`:** Executado após cada `INSERT` em `messages`. Atualiza `last_message_preview`, `last_message_at`, `waiting_state`, `unread_count`, contadores de mensagens e `avg_response_time_seconds`.
+- **View `conversation_analytics_summary`:** Agrega por `company_id` o total de conversas, ativas, por IA, por humano, urgentes, aguardando resposta/cliente, média global de resposta e total de handoffs.
+
+---
+
+## 5. Fluxos do WhatsApp
+
+### 5.1. Recebimento (WhatsApp → Evolution API → Supabase → UI)
+1. Cliente envia mensagem no WhatsApp.
+2. Evolution API dispara `POST /api/webhooks/evolution` com evento `messages.upsert`.
+3. O handler valida `x-webhook-secret` (se `EVOLUTION_WEBHOOK_SECRET` estiver definido), ignora grupos (`@g.us`) e mensagens sem texto.
+4. Localiza a empresa via `companies.evolution_instance_name = payload.instance`.
+5. Faz `upsert` em `contacts`, garante `leads` em `novo_lead` e faz `upsert` em `conversations`.
+6. Insere a mensagem em `messages` (`sender_type = "contact"` se `!fromMe`, ou `"human"` se `fromMe`).
+7. O Supabase Realtime notifica o frontend (`ConversationsWorkspace`), que insere novas conversas automaticamente na lista e exibe a mensagem no chat.
+
+### 5.2. Controle Humano ("Assumir conversa" / "Devolver para IA")
+1. Operador clica em **"Assumir conversa"** em `AiControlBanner`.
+2. `toggleAiControlAction(conversationId, false)` atualiza `conversations.agent_enabled = false`, `status = "waiting_human"`, incrementa `handoff_count`, insere mensagem `system` e grava `audit_events` (`handoff_to_human`).
+3. Operador responde via `ChatComposer` → `POST /api/messages/send` → `sendEvolutionTextMessage()` → salva em `messages` (`sender_type = "human"`).
+4. Ao finalizar, operador clica em **"Devolver para IA"** (`agent_enabled = true`, `status = "open"`, evento `handoff_to_ai`).
+
+---
+
+## 6. Fluxos da IA (Fase 2 Implementada)
+
+```mermaid
+sequenceDiagram
+    participant C as Cliente (WhatsApp)
+    participant WH as /api/webhooks/evolution
+    participant DB as Supabase
+    participant AI as Gemini Agent (lib/gemini/agent.ts)
+    participant EVO as Evolution API
+
+    C->>WH: Envia mensagem
+    WH->>DB: Salva mensagem + checa agent_enabled
+    alt agent_enabled == false
+        WH-->>C: Não responde (aguarda humano)
+    else agent_enabled == true
+        WH->>AI: Carrega ai_settings + memória + CRM + últimas 20 msgs
+        AI->>AI: Executa Gemini + Function Calling (Tools)
+        AI->>DB: Re-checa agent_enabled == true
+        alt Humano assumiu durante geração
+            AI-->>WH: Descarta resposta da IA
+        else Continua true
+            AI->>DB: Salva mensagem (sender_type = "ai")
+            AI->>EVO: Envia resposta no WhatsApp
+        end
+    end
+```
+
+### Tools Implementadas na Colaboradora Digital
+- `save_long_term_memory(fact)`: Atualiza `contacts.long_term_memory`.
+- `update_lead_stage(stage, estimated_value)`: Move o lead no CRM (`leads.stage`) e registra `stage_changed`.
+- `handoff_to_human(reason)`: Pausa a IA (`agent_enabled = false`) quando o cliente pede atendimento humano.
+- `notify_human(reason)`: Para situações críticas (cancelamento, reclamação grave, ameaça jurídica, financeiro complexo, cliente insatisfeito):
+  1. Marca `conversations.is_urgent = true`, `escalation_reason` e `escalated_at`.
+  2. Cria evento `notify_human_urgent` em `audit_events`.
+  3. Destaca a conversa no topo da lista no Inbox.
+  4. Se `ai_settings.auto_pause_on_urgent = true`, define `agent_enabled = false`.
+- O modelo padrão é `gemini-3.5-flash-lite` (configurável por `GEMINI_MODEL`), com retry curto para erros 429/5xx.
+- *(Fase 4)* `check_calendar_availability(date)` e `create_appointment(...)`.
+
+---
+
+## 7. Dependências (`package.json`)
+
+### Produção
+- `next`: `16.5.0`
+- `react`: `19.3.1` / `react-dom`: `19.3.1`
+- `@supabase/supabase-js`: `^2.120.0`
+- `@supabase/ssr`: `^0.12.7`
+- `@google/genai`: `^3.7.0`
+- `lucide-react`: `^1.88.0`
+- `zod`: `^4.6.7`
+
+### Desenvolvimento
+- `typescript`: `^5`
+- `@tailwindcss/turbopack`: `4.3.3` / `tailwindcss`: `4.3.3`
+- `eslint`: `^10` / `eslint-config-next`: `16.5.0`
+- `@types/node`: `^20`, `@types/react`: `^19`, `@types/react-dom`: `^19`
+
+---
+
+## 8. Variáveis de Ambiente (`.env.example`)
+
+| Variável | Obrigatória | Uso |
+| :--- | :---: | :--- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Sim | URL do projeto Supabase |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Sim | Chave pública anônima (SSR e browser) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Sim | Chave administrativa (apenas webhook/IA server-side) |
+| `EVOLUTION_API_URL` | Sim | URL base da instância Evolution API |
+| `EVOLUTION_API_KEY` | Sim | API Key global da Evolution API |
+| `EVOLUTION_WEBHOOK_SECRET` | Não | Segredo opcional validado no header `x-webhook-secret` |
+| `GEMINI_API_KEY` | Sim | Chave da API do Google Gemini (`@google/genai`) |
+| `GEMINI_MODEL` | Não | Modelo Gemini (padrão: `gemini-3.5-flash-lite`) |
+
+---
+
+## 9. Roadmap Atualizado
+
+- **Fase 1 — Fundação & Caixa de Entrada:** ✅ Concluída (Migrations, RLS, Seed, Webhook Evolution, Envio Manual, `/dashboard/conversations` com Realtime e controle Assumir/Devolver).
+- **Fase 1.25 — Estabilização SSR & Build:** ✅ Concluída (`force-dynamic`, `RelativeTime`/`ClockTime`, `proxy.ts`, `forceWorkerThreads`).
+- **Fase 1.5 — Conversations Analytics:** 🟨 Schema/trigger/view prontos; expandir métricas operacionais no `/dashboard` (aguardando resposta, aguardando cliente, handoffs, taxa IA vs humano).
+- **Fase 2 — Colaboradora Digital (Gemini + Tools):** ✅ Concluída (Tela `/dashboard/agent`, `lib/gemini/agent.ts`, trava dupla `agent_enabled`, `save_long_term_memory`, `update_lead_stage`, `handoff_to_human`, **`notify_human`**).
+- **Fase 3 — CRM Kanban & Dashboard Completo:** Tela `/dashboard/crm` com drag-and-drop nos 5 estágios e dashboard gerencial completo.
+- **Fase 4 — Agenda (Google Calendar) & Polimento:** OAuth Google Calendar, `/dashboard/agenda`, tools de agendamento e painel QR Code em `/dashboard/whatsapp`.
+
+---
+
+## 10. Setup Local Rápido
+
+```bash
+cd whatsapp-chatbot
+cp .env.example .env.local
+# Preencha .env.local e execute no SQL Editor do Supabase:
+# 1. supabase/migrations/0001_initial_schema.sql
+# 2. supabase/migrations/0002_rls_policies.sql
+# 3. supabase/migrations/0003_phase2_ai_agent.sql
+# 4. Crie um usuário em Authentication -> Users
+# 5. supabase/seed.sql
+npm run dev
+```

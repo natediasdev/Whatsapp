@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { Bot, User } from "lucide-react";
-import { cn, formatClockTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { ClockTime } from "@/components/ui/client-time";
 import type { Message } from "@/lib/types/database";
 
 interface MessageThreadProps {
@@ -40,7 +41,7 @@ export function MessageThread({ messages, loading }: MessageThreadProps) {
           return (
             <div key={msg.id} className="flex justify-center">
               <span className="rounded-full border border-border bg-secondary/70 px-3 py-1 text-[11px] text-muted-foreground">
-                {msg.content} · {formatClockTime(msg.created_at)}
+                {msg.content} · <ClockTime date={msg.created_at} />
               </span>
             </div>
           );
@@ -89,7 +90,7 @@ export function MessageThread({ messages, loading }: MessageThreadProps) {
             </div>
 
             <span className="mt-1 text-[10px] text-muted-foreground">
-              {formatClockTime(msg.created_at)}
+              <ClockTime date={msg.created_at} />
             </span>
           </div>
         );

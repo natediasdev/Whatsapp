@@ -5,7 +5,8 @@ import { AlertTriangle, Bot, Hand, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Avatar } from "@/components/ui/avatar";
-import { cn, formatRelativeTime, getInitials } from "@/lib/utils";
+import { cn, getInitials } from "@/lib/utils";
+import { RelativeTime } from "@/components/ui/client-time";
 import type { ConversationWithRelations } from "@/lib/types/database";
 
 export type ConversationFilter =
@@ -133,7 +134,7 @@ export function ConversationList({
                       {displayName}
                     </span>
                     <span className="shrink-0 text-[10px] text-muted-foreground">
-                      {formatRelativeTime(conv.last_message_at)}
+                      <RelativeTime date={conv.last_message_at} />
                     </span>
                   </div>
 
