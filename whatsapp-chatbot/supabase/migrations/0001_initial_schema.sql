@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS ai_settings (
   business_hours TEXT NOT NULL DEFAULT '',
   system_instructions TEXT NOT NULL DEFAULT '',
   auto_pause_on_urgent BOOLEAN NOT NULL DEFAULT TRUE,
+  -- Kill switch global: nenhuma resposta automática até ser ativado
+  is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -184,7 +186,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_events_company_conv
 -- ============================================================================
 -- View Analítica: Fase 1.5 (Conversations Analytics)
 -- ============================================================================
-CREATE OR REPLACE VIEW conversation_analytics_summary AS
+CREATE OR REPLACE VIEW conversation_analytics_summary
+WITH (security_invoker = true) AS
 SELECT
   company_id,
   COUNT(*) AS total_conversations,

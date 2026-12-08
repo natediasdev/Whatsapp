@@ -1,19 +1,72 @@
 import Link from "next/link";
-import { AlertTriangle, Bot, Clock, Hand, MessageSquare } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  Clock,
+  Hand,
+  Handshake,
+  MessageSquare,
+  MessageSquareDashed,
+  UserCheck,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { RelativeTime } from "@/components/ui/client-time";
 import type { ConversationAnalyticsSummary } from "@/lib/types/database";
 
 export const dynamic = "force-dynamic";
 
+interface AttentionContact {
+  name: string | null;
+  phone: string;
+}
+
+interface AttentionRow {
+  id: string;
+  is_urgent: boolean;
+  waiting_state: string | null;
+  escalation_reason: string | null;
+  last_message_at: string | null;
+  contact: AttentionContact | AttentionContact[] | null;
+}
+
+function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  if (seconds < 60) return `${seconds}s`;
+
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m ${rest}s`;
+}
+
 export default async function DashboardPage() {
   const supabase = await createClient();
 
-  const { data: summary } = await supabase
-    .from("conversation_analytics_summary")
-    .select("*")
-    .maybeSingle<ConversationAnalyticsSummary>();
+  const [{ data: summary }, { data: attentionData }] = await Promise.all([
+    supabase
+      .from("conversation_analytics_summary")
+      .select("*")
+      .maybeSingle<ConversationAnalyticsSummary>(),
+    supabase
+      .from("conversations")
+      .select(
+        "id, is_urgent, waiting_state, escalation_reason, last_message_at, contact:contacts(name, phone)"
+      )
+      .neq("status", "closed")
+      .or("is_urgent.eq.true,waiting_state.eq.awaiting_reply")
+      .order("is_urgent", { ascending: false })
+      .order("last_message_at", { ascending: false })
+      .limit(5),
+  ]);
+
+  const attention = ((attentionData ?? []) as AttentionRow[]).map((row) => ({
+    ...row,
+    contact: Array.isArray(row.contact) ? row.contact[0] ?? null : row.contact,
+  }));
 
   const metrics = [
     {
@@ -41,8 +94,26 @@ export default async function DashboardPage() {
       accent: "text-red-400",
     },
     {
+      title: "Aguardando Resposta",
+      value: summary?.awaiting_reply_count ?? 0,
+      icon: MessageSquareDashed,
+      accent: "text-sky-400",
+    },
+    {
+      title: "Aguardando Cliente",
+      value: summary?.awaiting_customer_count ?? 0,
+      icon: UserCheck,
+      accent: "text-violet-400",
+    },
+    {
+      title: "Handoffs IA ↔ Humano",
+      value: summary?.total_handoffs ?? 0,
+      icon: Handshake,
+      accent: "text-cyan-400",
+    },
+    {
       title: "Tempo Médio de Resposta",
-      value: `${summary?.global_avg_response_seconds ?? 0}s`,
+      value: formatDuration(summary?.global_avg_response_seconds ?? 0),
       icon: Clock,
       accent: "text-sky-400",
     },
@@ -56,7 +127,7 @@ export default async function DashboardPage() {
             Visão Operacional
           </h1>
           <p className="text-xs text-muted-foreground">
-            Métricas em tempo real da operação WhatsApp (Fase 1 + 1.5).
+            Métricas em tempo real da operação WhatsApp (Fase 1 + 1.5 + 2).
           </p>
         </div>
         <Link href="/dashboard/conversations">
@@ -64,7 +135,7 @@ export default async function DashboardPage() {
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {metrics.map((m) => {
           const Icon = m.icon;
           return (
@@ -76,14 +147,70 @@ export default async function DashboardPage() {
                 <Icon className={`h-4 w-4 ${m.accent}`} />
               </CardHeader>
               <CardContent>
-                <div className={`text-2xl font-bold ${m.accent}`}>
-                  {m.value}
-                </div>
+                <div className={`text-2xl font-bold ${m.accent}`}>{m.value}</div>
               </CardContent>
             </Card>
           );
         })}
       </div>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-base">Fila de atenção</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Conversas urgentes ou aguardando resposta da equipe.
+            </p>
+          </div>
+          <Link href="/dashboard/conversations">
+            <Button size="sm" variant="outline">
+              Ver inbox
+            </Button>
+          </Link>
+        </CardHeader>
+        <CardContent>
+          {attention.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Nenhuma conversa aguardando atenção agora.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {attention.map((item) => (
+                <li key={item.id}>
+                  <Link
+                    href="/dashboard/conversations"
+                    className="flex items-center justify-between gap-3 py-2.5 transition-colors hover:text-foreground"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">
+                        {item.contact?.name ||
+                          item.contact?.phone ||
+                          "Contato sem nome"}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {item.is_urgent
+                          ? item.escalation_reason ||
+                            "Escalado pela IA para atendimento humano"
+                          : "Aguardando resposta da equipe"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {item.is_urgent && (
+                        <span className="rounded-full border border-red-500/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-medium uppercase text-red-400">
+                          Urgente
+                        </span>
+                      )}
+                      <span className="text-xs text-muted-foreground">
+                        <RelativeTime date={item.last_message_at} />
+                      </span>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

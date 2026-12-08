@@ -12,6 +12,7 @@ const aiSettingsSchema = z.object({
   business_hours: z.string().max(500).default(""),
   system_instructions: z.string().max(4000).default(""),
   auto_pause_on_urgent: z.boolean().default(true),
+  is_enabled: z.boolean().default(false),
 });
 
 export type SaveAiSettingsInput = z.infer<typeof aiSettingsSchema>;

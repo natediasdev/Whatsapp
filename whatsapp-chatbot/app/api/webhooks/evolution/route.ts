@@ -72,13 +72,19 @@ export async function POST(request: Request) {
     // 1. Localiza empresa pela instância Evolution
     const { data: company } = await supabase
       .from("companies")
-      .select("id")
+      .select("id, ai_settings(is_enabled)")
       .eq("evolution_instance_name", instanceName)
       .single();
 
     if (!company) {
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
     }
+
+    // Kill switch global da empresa: sem ele nenhuma resposta automática sai.
+    const companySettings = Array.isArray(company.ai_settings)
+      ? company.ai_settings[0]
+      : company.ai_settings;
+    const companyAgentEnabled = companySettings?.is_enabled === true;
 
     // 2. Idempotência: evita duplicar mensagens já persistidas (inclui o eco
     // fromMe=true das mensagens enviadas pelo painel e pela própria IA).
@@ -161,7 +167,7 @@ export async function POST(request: Request) {
     }
 
     // 7. Colaboradora Digital: só responde mensagens recebidas com a IA ativa.
-    if (!fromMe && conversation.agent_enabled) {
+    if (!fromMe && conversation.agent_enabled && companyAgentEnabled) {
       try {
         const agentResult = await runGeminiAgent({
           conversationId: conversation.id,

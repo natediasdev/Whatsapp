@@ -138,7 +138,7 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 | **`conversations`** | Thread ativa + controle IA + Analytics | `id`, `company_id`, `contact_id`, `agent_enabled` (`BOOLEAN`), `status` (`open` \| `closed` \| `waiting_human`), `assigned_user_id`, `is_urgent`, `escalation_reason`, `escalated_at`, `waiting_state` (`awaiting_reply` \| `awaiting_customer` \| `idle`), `message_count`, `ai_message_count`, `human_message_count`, `handoff_count`, `avg_response_time_seconds` |
 | **`messages`** | Histórico de mensagens | `id`, `company_id`, `conversation_id`, `sender_type` (`contact` \| `ai` \| `human` \| `system`), `sender_user_id`, `content`, `media_url`, `external_message_id`, `response_time_seconds` |
 | **`leads`** | Card do cliente no CRM Kanban | `id`, `company_id`, `contact_id`, `stage` (`novo_lead` \| `qualificado` \| `proposta` \| `fechado` \| `perdido`), `estimated_value`, `position` — `UNIQUE(company_id, contact_id)` |
-| **`ai_settings`** | Configuração da colaboradora digital | `id`, `company_id` (`UNIQUE`), `company_display_name`, `company_description`, `tone_of_voice`, `services_catalog`, `business_hours`, `system_instructions`, `auto_pause_on_urgent` |
+| **`ai_settings`** | Configuração da colaboradora digital | `id`, `company_id` (`UNIQUE`), `company_display_name`, `company_description`, `tone_of_voice`, `services_catalog`, `business_hours`, `system_instructions`, `auto_pause_on_urgent`, `is_enabled` (kill switch global, default `false`) |
 | **`appointments`** | Compromissos (Google Calendar) | `id`, `company_id`, `contact_id`, `google_event_id`, `title`, `start_time`, `end_time`, `status`, `created_by` (`ai` \| `human`) |
 | **`audit_events`** | Trilha de auditoria (handoffs & urgência) | `id`, `company_id`, `conversation_id`, `actor_type`, `actor_user_id`, `event_type` (`handoff_to_human` \| `handoff_to_ai` \| `notify_human_urgent` \| `urgency_resolved` \| `stage_changed`), `reason`, `metadata` |
 
@@ -178,18 +178,23 @@ sequenceDiagram
     participant EVO as Evolution API
 
     C->>WH: Envia mensagem
-    WH->>DB: Salva mensagem + checa agent_enabled
-    alt agent_enabled == false
-        WH-->>C: Não responde (aguarda humano)
-    else agent_enabled == true
-        WH->>AI: Carrega ai_settings + memória + CRM + últimas 20 msgs
-        AI->>AI: Executa Gemini + Function Calling (Tools)
-        AI->>DB: Re-checa agent_enabled == true
-        alt Humano assumiu durante geração
-            AI-->>WH: Descarta resposta da IA
-        else Continua true
-            AI->>DB: Salva mensagem (sender_type = "ai")
-            AI->>EVO: Envia resposta no WhatsApp
+    WH->>DB: Salva mensagem + checa ai_settings.is_enabled
+    alt is_enabled == false (kill switch da empresa)
+        WH-->>C: Não responde (IA desligada na empresa)
+    else is_enabled == true
+        WH->>DB: Checa conversations.agent_enabled
+        alt agent_enabled == false
+            WH-->>C: Não responde (aguarda humano)
+        else agent_enabled == true
+            WH->>AI: Carrega ai_settings + memória + CRM + últimas 20 msgs
+            AI->>AI: Executa Gemini + Function Calling (Tools)
+            AI->>DB: Re-checa agent_enabled e is_enabled
+            alt Humano assumiu ou empresa desligou a IA
+                AI-->>WH: Descarta resposta da IA
+            else Continua liberado
+                AI->>DB: Salva mensagem (sender_type = "ai")
+                AI->>EVO: Envia resposta no WhatsApp
+            end
         end
     end
 ```
@@ -246,7 +251,7 @@ sequenceDiagram
 
 - **Fase 1 — Fundação & Caixa de Entrada:** ✅ Concluída (Migrations, RLS, Seed, Webhook Evolution, Envio Manual, `/dashboard/conversations` com Realtime e controle Assumir/Devolver).
 - **Fase 1.25 — Estabilização SSR & Build:** ✅ Concluída (`force-dynamic`, `RelativeTime`/`ClockTime`, `proxy.ts`, `forceWorkerThreads`).
-- **Fase 1.5 — Conversations Analytics:** 🟨 Schema/trigger/view prontos; expandir métricas operacionais no `/dashboard` (aguardando resposta, aguardando cliente, handoffs, taxa IA vs humano).
+- **Fase 1.5 — Conversations Analytics:** ✅ Concluída (8 indicadores no `/dashboard` + fila de atenção).
 - **Fase 2 — Colaboradora Digital (Gemini + Tools):** ✅ Concluída (Tela `/dashboard/agent`, `lib/gemini/agent.ts`, trava dupla `agent_enabled`, `save_long_term_memory`, `update_lead_stage`, `handoff_to_human`, **`notify_human`**).
 - **Fase 3 — CRM Kanban & Dashboard Completo:** Tela `/dashboard/crm` com drag-and-drop nos 5 estágios e dashboard gerencial completo.
 - **Fase 4 — Agenda (Google Calendar) & Polimento:** OAuth Google Calendar, `/dashboard/agenda`, tools de agendamento e painel QR Code em `/dashboard/whatsapp`.
@@ -262,7 +267,8 @@ cp .env.example .env.local
 # 1. supabase/migrations/0001_initial_schema.sql
 # 2. supabase/migrations/0002_rls_policies.sql
 # 3. supabase/migrations/0003_phase2_ai_agent.sql
-# 4. Crie um usuário em Authentication -> Users
-# 5. supabase/seed.sql
+# 4. supabase/migrations/0004_security_fixes.sql
+# 5. Crie um usuário em Authentication -> Users
+# 6. supabase/seed.sql
 npm run dev
 ```

@@ -61,6 +61,7 @@ interface AgentSettings {
   business_hours: string;
   system_instructions: string;
   auto_pause_on_urgent: boolean;
+  is_enabled: boolean;
 }
 
 interface AgentLead {
@@ -91,6 +92,23 @@ async function isAgentEnabled(
     .maybeSingle();
 
   return Boolean(data?.agent_enabled);
+}
+
+/**
+ * Kill switch global da empresa (`ai_settings.is_enabled`). Sem ele, nenhuma
+ * resposta automática é enviada, mesmo com a conversa em `agent_enabled`.
+ */
+async function isCompanyAgentEnabled(
+  supabase: SupabaseClient,
+  companyId: string
+): Promise<boolean> {
+  const { data } = await supabase
+    .from("ai_settings")
+    .select("is_enabled")
+    .eq("company_id", companyId)
+    .maybeSingle();
+
+  return data?.is_enabled === true;
 }
 
 async function isLatestContactMessage(
@@ -239,7 +257,7 @@ export async function runGeminiAgent({
     supabase
       .from("ai_settings")
       .select(
-        "company_display_name, company_description, tone_of_voice, services_catalog, business_hours, system_instructions, auto_pause_on_urgent"
+        "company_display_name, company_description, tone_of_voice, services_catalog, business_hours, system_instructions, auto_pause_on_urgent, is_enabled"
       )
       .eq("company_id", conversation.company_id)
       .maybeSingle(),
@@ -268,6 +286,10 @@ export async function runGeminiAgent({
 
   if (!settings) {
     return { status: "skipped", reason: "ai_settings_not_configured" };
+  }
+
+  if (!settings.is_enabled) {
+    return { status: "skipped", reason: "company_agent_disabled" };
   }
 
   const history = ((historyData ?? []) as AgentMessage[]).slice().reverse();
@@ -336,6 +358,13 @@ export async function runGeminiAgent({
       return { status: "discarded", reason: "human_takeover" };
     }
 
+    if (
+      !selfPaused &&
+      !(await isCompanyAgentEnabled(supabase, conversation.company_id))
+    ) {
+      return { status: "discarded", reason: "company_agent_disabled" };
+    }
+
     const modelContent: Content = response.candidates?.[0]?.content ?? {
       role: "model",
       parts: calls.map((call) =>
@@ -396,6 +425,13 @@ export async function runGeminiAgent({
   // pausou por notify_human/handoff_to_human) → descarta a resposta.
   if (!selfPaused && !(await isAgentEnabled(supabase, conversationId))) {
     return { status: "discarded", reason: "human_takeover" };
+  }
+
+  if (
+    !selfPaused &&
+    !(await isCompanyAgentEnabled(supabase, conversation.company_id))
+  ) {
+    return { status: "discarded", reason: "company_agent_disabled" };
   }
 
   if (

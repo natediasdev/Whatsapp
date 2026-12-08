@@ -61,6 +61,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 3. **Kill-Switch Determinístico da IA (`agent_enabled`):**
    - A IA só pode responder quando `conversations.agent_enabled === true`.
    - Na Fase 2, o orquestrador deve checar `agent_enabled` **antes** de chamar o Gemini e **novamente antes** de enviar a resposta para a Evolution API (evitando race condition se um humano assumir durante a geração).
+   - **Freio global por empresa:** `ai_settings.is_enabled` (default `false`). Webhook e orquestrador exigem empresa **e** conversa liberadas. Desligar a empresa impede qualquer resposta automática, mesmo com a conversa em `agent_enabled = true` — proteção contra usar um número pessoal durante testes.
 4. **Renderização Dinâmica e Hidratação Segura (Fase 1.25):**
    - `cacheComponents` foi desabilitado em `next.config.ts` para evitar bloqueio de prerender com `Date.now()` em `DashboardLayout` (`supabase.auth.getUser()`).
    - Rotas autenticadas usam `export const dynamic = "force-dynamic"`.
@@ -79,6 +80,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - `supabase/migrations/0001_initial_schema.sql`: 9 tabelas (`companies`, `users`, `contacts`, `conversations`, `messages`, `leads`, `ai_settings`, `appointments`, `audit_events`), trigger `update_conversation_on_message()` (atualiza métricas da Fase 1.5 automaticamente) e view `conversation_analytics_summary`.
   - `supabase/migrations/0002_rls_policies.sql`: políticas RLS por `company_id`.
   - `supabase/migrations/0003_phase2_ai_agent.sql`: índice de idempotência por `external_message_id`.
+  - `supabase/migrations/0004_security_fixes.sql`: `security_invoker` na view analítica + coluna `ai_settings.is_enabled` (kill switch global, default `false`).
   - `supabase/seed.sql`: seed idempotente de empresa demo, `ai_settings` e vínculo do usuário Auth.
 - **Webhook Evolution API (`/api/webhooks/evolution`):**
   - Recebe `messages.upsert` (texto), ignora grupos (`@g.us`), faz upsert de `contacts`, `leads` (`novo_lead`) e `conversations`, e persiste em `messages`.
@@ -91,11 +93,12 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
     - Direita: perfil do cliente (nome, telefone, estágio CRM, tags, observações, memória de longo prazo e métricas da conversa).
   - **Supabase Realtime:** Atualiza `conversations` (incluindo `INSERT` de novas conversas sem F5) e `messages` em tempo real.
 - **Visão Operacional (`/dashboard`):**
-  - 5 cards de métricas conectados à view `conversation_analytics_summary`.
+  - 8 cards de métricas conectados à view `conversation_analytics_summary` (total, IA, humano, urgentes, aguardando resposta, aguardando cliente, handoffs e tempo médio de resposta).
+  - **Fila de atenção:** top 5 conversas urgentes ou aguardando resposta, com link para o inbox.
 
 ### Colaboradora Digital (Fase 2)
-- **Tela `/dashboard/agent`:** persiste `ai_settings` (identidade, tom de voz, catálogo, horários, instruções e `auto_pause_on_urgent`) com modelos prontos por nicho.
-- **Orquestrador (`lib/gemini/agent.ts`):** acionado pelo webhook quando `agent_enabled === true`.
+- **Tela `/dashboard/agent`:** persiste `ai_settings` (identidade, tom de voz, catálogo, horários, instruções, `auto_pause_on_urgent` e o kill switch `is_enabled`) com modelos prontos por nicho.
+- **Orquestrador (`lib/gemini/agent.ts`):** acionado pelo webhook quando `agent_enabled === true` **e** `ai_settings.is_enabled === true`.
   - Contexto completo: `ai_settings`, empresa, contato, `long_term_memory`, estágio do lead e últimas 20 mensagens.
   - Modelo padrão `gemini-3.5-flash-lite` (configurável por `GEMINI_MODEL`) com retry curto para 429/5xx.
   - Trava dupla de `agent_enabled`: antes de gerar e antes de enviar.
@@ -112,7 +115,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 
 ## 7. Regras de Negócio Principais
 
-1. Todo novo contato recebido no WhatsApp cria automaticamente um `contact`, uma `conversation` (`agent_enabled = true`) e um `lead` no estágio `novo_lead`.
+1. Todo novo contato recebido no WhatsApp cria automaticamente um `contact`, uma `conversation` (`agent_enabled = true`) e um `lead` no estágio `novo_lead`. A resposta automática, porém, só ocorre se a empresa estiver com `ai_settings.is_enabled = true`.
 2. Cada alteração entre IA e humano (`toggleAiControlAction`) incrementa `conversations.handoff_count`, grava uma mensagem `system` no histórico e registra um evento em `audit_events` (`handoff_to_human` ou `handoff_to_ai`).
 3. Mensagens inseridas em `messages` disparam o trigger `update_conversation_on_message()`, atualizando `waiting_state` (`awaiting_reply` | `awaiting_customer`), contadores (`message_count`, `ai_message_count`, `human_message_count`), `unread_count` e `avg_response_time_seconds`.
 4. Quando a tool `notify_human` (Fase 2) for acionada pela IA:
@@ -127,7 +130,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 
 - **Fase 1 — Fundação & Caixa de Entrada:** ✅ Concluída (Webhook Evolution, Supabase + RLS, `/dashboard/conversations`, controle Assumir/Devolver, Realtime).
 - **Fase 1.25 — Estabilização SSR & Build:** ✅ Concluída (`force-dynamic`, `client-time.tsx`, `proxy.ts`, build sem erros).
-- **Fase 1.5 — Conversations Analytics:** 🟨 Base de banco/trigger/view pronta; expandir indicadores operacionais no `/dashboard` (aguardando resposta, aguardando cliente, handoffs, taxa IA vs humano).
+- **Fase 1.5 — Conversations Analytics:** ✅ Concluída (8 indicadores no `/dashboard` + fila de atenção a partir da view `conversation_analytics_summary`).
 - **Fase 2 — Colaboradora Digital (Gemini + Tools):** ✅ Concluída
   - Tela `/dashboard/agent` persistindo em `ai_settings` (com templates por nicho).
   - Orquestrador em `lib/gemini/agent.ts` acionado pelo webhook quando `agent_enabled === true`.

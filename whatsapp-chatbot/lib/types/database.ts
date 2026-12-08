@@ -114,6 +114,7 @@ export interface AiSettings {
   business_hours: string;
   system_instructions: string;
   auto_pause_on_urgent: boolean;
+  is_enabled: boolean;
   updated_at: string;
 }
 
