@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { Bot, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ClockTime } from "@/components/ui/client-time";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { Message } from "@/lib/types/database";
 
 interface MessageThreadProps {
@@ -20,8 +21,19 @@ export function MessageThread({ messages, loading }: MessageThreadProps) {
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
-        Carregando histórico...
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-background/40">
+        <div className="flex flex-col items-start max-w-[70%] space-y-2">
+          <Skeleton className="h-14 w-56 rounded-2xl rounded-tl-sm" />
+          <Skeleton className="h-3 w-16" />
+        </div>
+        <div className="flex flex-col items-end max-w-[70%] ml-auto space-y-2">
+          <Skeleton className="h-16 w-64 rounded-2xl rounded-tr-sm" />
+          <Skeleton className="h-3 w-20" />
+        </div>
+        <div className="flex flex-col items-start max-w-[70%] space-y-2">
+          <Skeleton className="h-10 w-44 rounded-2xl rounded-tl-sm" />
+          <Skeleton className="h-3 w-14" />
+        </div>
       </div>
     );
   }

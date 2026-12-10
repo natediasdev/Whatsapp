@@ -14,6 +14,8 @@ interface EvolutionWebhookPayload {
       fromMe?: boolean;
     };
     pushName?: string;
+    /** Segundos (ou milissegundos) desde a época, enviado pela Evolution. */
+    messageTimestamp?: number | string | null;
     message?: {
       conversation?: string;
       extendedTextMessage?: {
@@ -23,12 +25,37 @@ interface EvolutionWebhookPayload {
   };
 }
 
+const DEFAULT_MAX_MESSAGE_AGE_SECONDS = 300;
+
 function extractText(data: EvolutionWebhookPayload["data"]): string | null {
   return (
     data?.message?.conversation ??
     data?.message?.extendedTextMessage?.text ??
     null
   );
+}
+
+function extractMessageTimestamp(
+  data: EvolutionWebhookPayload["data"]
+): number | null {
+  const raw = data?.messageTimestamp;
+  const value = typeof raw === "string" ? Number(raw) : raw;
+
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+
+  // Evolution pode enviar em segundos ou em milissegundos.
+  return value > 1_000_000_000_000
+    ? Math.floor(value / 1000)
+    : Math.floor(value);
+}
+
+function getMaxMessageAgeSeconds(): number {
+  const raw = Number(process.env.EVOLUTION_MAX_MESSAGE_AGE_SECONDS);
+  return Number.isFinite(raw) && raw > 0
+    ? raw
+    : DEFAULT_MAX_MESSAGE_AGE_SECONDS;
 }
 
 export async function POST(request: Request) {
@@ -62,9 +89,33 @@ export async function POST(request: Request) {
     const fromMe = Boolean(payload.data.key.fromMe);
     const externalMessageId = payload.data.key.id ?? null;
     const instanceName = payload.instance;
+    const messageTimestamp = extractMessageTimestamp(payload.data);
 
     if (!instanceName) {
       return NextResponse.json({ error: "Missing instance" }, { status: 400 });
+    }
+
+    // Proteção contra histórico antigo: ao reconectar o WhatsApp, a Evolution
+    // reenvia mensagens já existentes como `messages.upsert`. Sem este corte, a
+    // IA responderia a mensagens antigas (especialmente perigoso em número
+    // pessoal) e o histórico poluiria previews/contadores. Vale para mensagens
+    // recebidas e para o eco das enviadas.
+    if (messageTimestamp) {
+      const ageSeconds = Math.floor(Date.now() / 1000) - messageTimestamp;
+      const maxAgeSeconds = getMaxMessageAgeSeconds();
+
+      if (ageSeconds > maxAgeSeconds) {
+        console.warn("[Evolution Webhook] Mensagem antiga ignorada.", {
+          phone,
+          fromMe,
+          ageSeconds,
+          maxAgeSeconds,
+        });
+        return NextResponse.json({
+          ignored: "stale_message",
+          ageSeconds,
+        });
+      }
     }
 
     const supabase = createAdminClient();

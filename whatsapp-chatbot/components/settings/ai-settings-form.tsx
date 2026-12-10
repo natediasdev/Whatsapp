@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Bot, Check, Loader2, Power, ShieldAlert, Sparkles } from "lucide-react";
+import { Bot, Check, Loader2, ShieldAlert, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -102,7 +102,6 @@ export function AiSettingsForm({
   const [autoPauseOnUrgent, setAutoPauseOnUrgent] = useState(
     initialSettings.auto_pause_on_urgent ?? true
   );
-  const [isEnabled, setIsEnabled] = useState(initialSettings.is_enabled ?? false);
   const [templateKey, setTemplateKey] = useState("");
 
   const [isPending, startTransition] = useTransition();
@@ -137,7 +136,8 @@ export function AiSettingsForm({
         business_hours: businessHours,
         system_instructions: systemInstructions,
         auto_pause_on_urgent: autoPauseOnUrgent,
-        is_enabled: isEnabled,
+        // O liga/desliga fica na sidebar; aqui preservamos o estado atual.
+        is_enabled: initialSettings.is_enabled ?? false,
       });
 
       if (result.ok) {
@@ -156,40 +156,11 @@ export function AiSettingsForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 max-w-3xl">
-      <Card className={isEnabled ? "border-emerald-500/40" : "border-red-500/40"}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Power
-              className={`h-4 w-4 ${
-                isEnabled ? "text-emerald-400" : "text-red-400"
-              }`}
-            />
-            Controle da IA
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isEnabled}
-              onChange={(e) => setIsEnabled(e.target.checked)}
-              className="mt-1 h-4 w-4 rounded border-border accent-emerald-500"
-            />
-            <div>
-              <p className="text-sm font-medium">
-                {isEnabled
-                  ? "IA ativa para esta empresa"
-                  : "IA desligada para esta empresa"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Com a IA desligada, nenhuma conversa recebe resposta automática,
-                mesmo que esteja com <code>agent_enabled</code> ativo. Ligue
-                apenas quando o número estiver dedicado ao atendimento.
-              </p>
-            </div>
-          </label>
-        </CardContent>
-      </Card>
+      <div className="rounded-lg border border-border bg-card/40 px-3 py-2 text-xs text-muted-foreground">
+        Para ligar ou desligar a IA de toda a empresa, use o controle{" "}
+        <strong className="text-foreground">IA</strong> na barra lateral. Ele
+        vale para todas as conversas imediatamente.
+      </div>
 
       <Card>
         <CardHeader>

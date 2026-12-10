@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Info, MessageSquare } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { splitContactLead } from "@/lib/supabase/relations";
@@ -20,16 +20,38 @@ interface ConversationsWorkspaceProps {
   initialConversations: ConversationWithRelations[];
 }
 
+const FALLBACK_REFRESH_MS = 15000;
+const CONVERSATION_QUERY =
+  "*, contact:contacts(*, lead:leads(*))" as const;
+
+function sortConversations(
+  list: ConversationWithRelations[]
+): ConversationWithRelations[] {
+  return [...list].sort((a, b) => {
+    if (a.is_urgent !== b.is_urgent) return a.is_urgent ? -1 : 1;
+    return (
+      new Date(b.last_message_at).getTime() -
+      new Date(a.last_message_at).getTime()
+    );
+  });
+}
+
+function hydrateConversation(row: unknown): ConversationWithRelations {
+  const record = row as Record<string, unknown>;
+  const { contact, lead } = splitContactLead(record.contact);
+  return { ...record, contact, lead } as unknown as ConversationWithRelations;
+}
+
 export function ConversationsWorkspace({
   initialConversations,
 }: ConversationsWorkspaceProps) {
   const [conversations, setConversations] =
     useState<ConversationWithRelations[]>(initialConversations);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    initialConversations[0]?.id ?? null
-  );
+  // A tela abre na lista; só seleciona uma conversa quando o operador clica.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const messagesRequestRef = useRef(0);
 
   // Mobile state: lista vs chat vs perfil
   const [mobileShowChat, setMobileShowChat] = useState(false);
@@ -40,29 +62,82 @@ export function ConversationsWorkspace({
     [conversations, selectedId]
   );
 
-  const fetchMessages = useCallback(async (conversationId: string) => {
-    setLoadingMessages(true);
-    try {
-      const supabase = createClient();
-      const { data } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("conversation_id", conversationId)
-        .order("created_at", { ascending: true });
+  const fetchMessages = useCallback(
+    async (conversationId: string, options?: { silent?: boolean }) => {
+      const requestId = messagesRequestRef.current + 1;
+      messagesRequestRef.current = requestId;
 
-      setMessages((data as Message[]) ?? []);
-    } finally {
-      setLoadingMessages(false);
+      if (!options?.silent) {
+        setLoadingMessages(true);
+      }
+
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from("messages")
+          .select("*")
+          .eq("conversation_id", conversationId)
+          .order("created_at", { ascending: true });
+
+        if (error) {
+          console.error("Falha ao carregar mensagens:", error);
+          return;
+        }
+
+        // Ignora resposta de uma conversa que já não está selecionada.
+        if (messagesRequestRef.current !== requestId) return;
+
+        setMessages((data as Message[]) ?? []);
+      } finally {
+        if (
+          messagesRequestRef.current === requestId &&
+          !options?.silent
+        ) {
+          setLoadingMessages(false);
+        }
+      }
+    },
+    []
+  );
+
+  const refreshConversations = useCallback(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("conversations")
+      .select(CONVERSATION_QUERY)
+      .order("is_urgent", { ascending: false })
+      .order("last_message_at", { ascending: false })
+      .limit(100);
+
+    if (error) {
+      console.error("Falha ao atualizar conversas:", error);
+      return;
     }
+
+    setConversations(sortConversations((data ?? []).map(hydrateConversation)));
   }, []);
 
+  // Fallback do Realtime: se o WebSocket cair (comum em rede móvel/plano free),
+  // a lista e o chat ainda se atualizam ao voltar o foco e a cada 15 segundos.
   useEffect(() => {
-    if (selectedId) {
-      fetchMessages(selectedId);
-    } else {
-      setMessages([]);
+    function refreshNow() {
+      if (document.visibilityState !== "visible") return;
+      void refreshConversations();
+      if (selectedId) {
+        void fetchMessages(selectedId, { silent: true });
+      }
     }
-  }, [selectedId, fetchMessages]);
+
+    const interval = window.setInterval(refreshNow, FALLBACK_REFRESH_MS);
+    window.addEventListener("focus", refreshNow);
+    document.addEventListener("visibilitychange", refreshNow);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshNow);
+      document.removeEventListener("visibilitychange", refreshNow);
+    };
+  }, [selectedId, refreshConversations, fetchMessages]);
 
   // Supabase Realtime: atualizações de conversas e novas mensagens
   useEffect(() => {
@@ -77,20 +152,11 @@ export function ConversationsWorkspace({
           const updated = payload.new as Conversation;
           if (!updated?.id) return;
 
-          const sortConversations = (list: ConversationWithRelations[]) =>
-            [...list].sort((a, b) => {
-              if (a.is_urgent !== b.is_urgent) return a.is_urgent ? -1 : 1;
-              return (
-                new Date(b.last_message_at).getTime() -
-                new Date(a.last_message_at).getTime()
-              );
-            });
-
           // Se for INSERT de uma nova conversa, busca com contact e lead populados
           if (payload.eventType === "INSERT") {
             const { data: fullConv, error } = await supabase
               .from("conversations")
-              .select("*, contact:contacts(*, lead:leads(*))")
+              .select(CONVERSATION_QUERY)
               .eq("id", updated.id)
               .single();
 
@@ -101,13 +167,7 @@ export function ConversationsWorkspace({
 
             if (!fullConv) return;
 
-            const { contact, lead } = splitContactLead(fullConv.contact);
-
-            const hydrated = {
-              ...fullConv,
-              contact,
-              lead,
-            } as ConversationWithRelations;
+            const hydrated = hydrateConversation(fullConv);
 
             setConversations((prev) => {
               if (prev.some((c) => c.id === hydrated.id)) {
@@ -142,7 +202,14 @@ export function ConversationsWorkspace({
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error(
+            "Realtime do inbox indisponível; usando atualização periódica:",
+            status
+          );
+        }
+      });
 
     return () => {
       supabase.removeChannel(channel);
@@ -151,8 +218,19 @@ export function ConversationsWorkspace({
 
   function handleSelectConversation(id: string) {
     setSelectedId(id);
+    setMessages([]);
     setMobileShowChat(true);
     setShowProfileDrawer(false);
+    void fetchMessages(id);
+  }
+
+  function handleCloseConversation() {
+    messagesRequestRef.current += 1;
+    setSelectedId(null);
+    setMobileShowChat(false);
+    setShowProfileDrawer(false);
+    setMessages([]);
+    setLoadingMessages(false);
   }
 
   return (
@@ -185,8 +263,10 @@ export function ConversationsWorkspace({
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setMobileShowChat(false)}
-                  className="md:hidden rounded-md p-1.5 text-muted-foreground hover:bg-accent"
+                  onClick={handleCloseConversation}
+                  title="Fechar conversa"
+                  aria-label="Fechar conversa"
+                  className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>

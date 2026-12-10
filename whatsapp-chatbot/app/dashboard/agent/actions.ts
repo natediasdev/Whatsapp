@@ -60,5 +60,61 @@ export async function saveAiSettingsAction(input: SaveAiSettingsInput) {
   }
 
   revalidatePath("/dashboard/agent");
+  revalidatePath("/dashboard", "layout");
+  return { ok: true };
+}
+
+/**
+ * Liga/desliga a IA de toda a empresa (kill switch global). Usado pelo toggle
+ * rápido da sidebar; a tela de configuração salva o mesmo campo junto do resto.
+ */
+export async function setCompanyAiEnabledAction(enabled: boolean) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Não autenticado" };
+  }
+
+  const { data: profile } = await supabase
+    .from("users")
+    .select("company_id, companies(name)")
+    .eq("id", user.id)
+    .single();
+
+  if (!profile?.company_id) {
+    return { ok: false, error: "Empresa não encontrada para o usuário" };
+  }
+
+  const { data: existing } = await supabase
+    .from("ai_settings")
+    .select("id")
+    .eq("company_id", profile.company_id)
+    .maybeSingle();
+
+  const companyData = Array.isArray(profile.companies)
+    ? profile.companies[0]
+    : profile.companies;
+
+  const { error } = existing
+    ? await supabase
+        .from("ai_settings")
+        .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
+        .eq("company_id", profile.company_id)
+    : await supabase.from("ai_settings").insert({
+        company_id: profile.company_id,
+        company_display_name: companyData?.name ?? "Minha Empresa",
+        is_enabled: enabled,
+      });
+
+  if (error) {
+    console.error("[setCompanyAiEnabledAction]", error);
+    return { ok: false, error: "Erro ao atualizar o controle da IA" };
+  }
+
+  revalidatePath("/dashboard", "layout");
+  revalidatePath("/dashboard/agent");
   return { ok: true };
 }

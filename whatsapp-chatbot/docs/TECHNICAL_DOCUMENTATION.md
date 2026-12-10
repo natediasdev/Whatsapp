@@ -12,7 +12,7 @@ O **AI WORKFORK OS** utiliza uma arquitetura **monolítica modular** sobre **Nex
 1. **Backend integrado ao Next.js:** Webhooks da Evolution API, envio de mensagens e orquestração da IA rodam em Route Handlers (`/api/*`) e Server Actions (`actions.ts`).
 2. **Multi-tenancy via Row Level Security (RLS):** Todas as tabelas de negócio possuem `company_id` e são isoladas no PostgreSQL pela função `get_user_company_id()`.
 3. **Admin Client restrito:** `createAdminClient()` (`SUPABASE_SERVICE_ROLE_KEY`) é usado apenas em webhooks e rotinas de IA server-side, nunca em Client Components.
-4. **Realtime Nativo:** O frontend assina `postgres_changes` do Supabase em `conversations` (`INSERT` e `UPDATE`) e `messages` (`INSERT`) para atualização instantânea sem refresh.
+4. **Realtime Nativo com fallback:** O frontend assina `postgres_changes` do Supabase em `conversations` (`INSERT` e `UPDATE`) e `messages` (`INSERT`) para atualização instantânea sem refresh. Como fallback (WebSocket instável/rede móvel), o Inbox também atualiza ao recuperar foco e a cada 15 segundos.
 5. **Renderização Dinâmica:** Rotas autenticadas (`/dashboard/*`) usam `export const dynamic = "force-dynamic"`, e componentes de data/hora (`RelativeTime`, `ClockTime`) renderizam apenas após montagem no cliente para evitar erros de prerender e hydration mismatch.
 
 ---
@@ -86,24 +86,28 @@ whatsapp-chatbot/
 │       ├── page.tsx                      # Visão operacional (view conversation_analytics_summary)
 │       ├── conversations/
 │       │   ├── page.tsx                  # Inbox 3 colunas (Server Component)
-│       │   └── actions.ts                # Server Actions (Assumir/Devolver IA, Urgência, Perfil)
-│       ├── agent/page.tsx                # Placeholder Fase 2 (/dashboard/agent)
+│       │   ├── loading.tsx               # Skeleton da rota do Inbox
+│       │   └── actions.ts                # Server Actions (Assumir/Devolver IA, Urgência, Perfil, Rascunho IA)
+│       ├── agent/page.tsx                # Configuração da IA (/dashboard/agent)
 │       └── whatsapp/page.tsx             # Placeholder painel QR Code (/dashboard/whatsapp)
 ├── components/
-│   ├── ui/                               # Primitivos Shadcn UI + client-time.tsx
+│   ├── ui/                               # Primitivos Shadcn UI + client-time.tsx + skeleton.tsx
 │   ├── layout/
-│   │   └── app-sidebar.tsx               # Navegação desktop + bottom bar mobile
+│   │   └── app-sidebar.tsx               # Navegação desktop + bottom bar mobile + toggle global da IA
 │   └── chat/
-│       ├── conversations-workspace.tsx   # Orquestrador cliente + Supabase Realtime
+│       ├── conversations-workspace.tsx   # Orquestrador cliente + Realtime + fallback periódico
 │       ├── conversation-list.tsx         # Coluna esquerda (busca, filtros, badges)
 │       ├── ai-control-banner.tsx         # Controle Assumir/Devolver IA + banner Urgente
-│       ├── message-thread.tsx            # Histórico de mensagens
-│       ├── chat-composer.tsx             # Envio manual
+│       ├── message-thread.tsx            # Histórico de mensagens (com skeleton)
+│       ├── chat-composer.tsx             # Envio manual + "Sugerir com IA"
 │       └── customer-profile-sidebar.tsx  # Coluna direita (perfil, CRM, memória, analytics)
 ├── lib/
 │   ├── evolution/client.ts               # Cliente HTTP para Evolution API (/message/sendText)
 │   ├── gemini/
-│   │   ├── agent.ts                      # Orquestrador (contexto, tools, trava dupla, envio)
+│   │   ├── agent.ts                      # Orquestrador (tools, trava dupla, envio)
+│   │   ├── context.ts                    # Carga compartilhada de contexto + buildContents
+│   │   ├── generation.ts                 # Modelo, client e retry do Gemini
+│   │   ├── draft.ts                      # Rascunho sob demanda (sem tools/envio/persistência)
 │   │   ├── prompt.ts                     # System instruction com contexto da empresa/cliente
 │   │   └── tools.ts                      # Declarações e execução das tools
 │   ├── supabase/
@@ -153,7 +157,7 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 ### 5.1. Recebimento (WhatsApp → Evolution API → Supabase → UI)
 1. Cliente envia mensagem no WhatsApp.
 2. Evolution API dispara `POST /api/webhooks/evolution` com evento `messages.upsert`.
-3. O handler valida `x-webhook-secret` (se `EVOLUTION_WEBHOOK_SECRET` estiver definido), ignora grupos (`@g.us`) e mensagens sem texto.
+3. O handler valida `x-webhook-secret` (se `EVOLUTION_WEBHOOK_SECRET` estiver definido), ignora grupos (`@g.us`), mensagens sem texto e mensagens antigas (idade acima de `EVOLUTION_MAX_MESSAGE_AGE_SECONDS`, padrão 300s). O corte de idade evita que o histórico sincronizado ao reconectar o WhatsApp dispare respostas da IA.
 4. Localiza a empresa via `companies.evolution_instance_name = payload.instance`.
 5. Faz `upsert` em `contacts`, garante `leads` em `novo_lead` e faz `upsert` em `conversations`.
 6. Insere a mensagem em `messages` (`sender_type = "contact"` se `!fromMe`, ou `"human"` se `fromMe`).
@@ -164,6 +168,12 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 2. `toggleAiControlAction(conversationId, false)` atualiza `conversations.agent_enabled = false`, `status = "waiting_human"`, incrementa `handoff_count`, insere mensagem `system` e grava `audit_events` (`handoff_to_human`).
 3. Operador responde via `ChatComposer` → `POST /api/messages/send` → `sendEvolutionTextMessage()` → salva em `messages` (`sender_type = "human"`).
 4. Ao finalizar, operador clica em **"Devolver para IA"** (`agent_enabled = true`, `status = "open"`, evento `handoff_to_ai`).
+
+### 5.3. Experiência do Inbox (Fase 2.5)
+- A rota `/dashboard/conversations` abre na tela inicial ("Selecione uma conversa"); a seleção só acontece ao clicar.
+- O botão de voltar (seta) no header fecha o chat visualmente (`selectedId = null`), sem alterar `status` ou `agent_enabled` no banco.
+- O toggle **IA** da sidebar altera `ai_settings.is_enabled` para toda a empresa, com indicador verde/vermelho também no mobile.
+- O botão **"Sugerir com IA"** no composer gera um rascunho apenas para revisão. Não envia, não grava em `messages` e não usa tools; funciona mesmo com a IA da empresa desligada.
 
 ---
 
@@ -211,6 +221,12 @@ sequenceDiagram
 - O modelo padrão é `gemini-3.5-flash-lite` (configurável por `GEMINI_MODEL`), com retry curto para erros 429/5xx.
 - *(Fase 4)* `check_calendar_availability(date)` e `create_appointment(...)`.
 
+### Rascunho Assistido (Fase 2.5)
+- `lib/gemini/context.ts` carrega empresa, contato, `ai_settings`, lead e últimas 20 mensagens (compartilhado entre agente e rascunho).
+- `lib/gemini/generation.ts` centraliza modelo, client e retry.
+- `lib/gemini/draft.ts` gera o texto com o mesmo `buildSystemPrompt`, **sem tools e sem tools loop**, e devolve apenas o texto.
+- `generateAiDraftAction` valida a sessão/empresa via RLS e chama o rascunho. Nada é enviado nem persistido.
+
 ---
 
 ## 7. Dependências (`package.json`)
@@ -244,6 +260,7 @@ sequenceDiagram
 | `EVOLUTION_WEBHOOK_SECRET` | Não | Segredo opcional validado no header `x-webhook-secret` |
 | `GEMINI_API_KEY` | Sim | Chave da API do Google Gemini (`@google/genai`) |
 | `GEMINI_MODEL` | Não | Modelo Gemini (padrão: `gemini-3.5-flash-lite`) |
+| `EVOLUTION_MAX_MESSAGE_AGE_SECONDS` | Não | Idade máxima (segundos) de mensagem aceita pelo webhook; padrão `300`. Evita responder histórico antigo ao reconectar |
 
 ---
 
@@ -253,6 +270,7 @@ sequenceDiagram
 - **Fase 1.25 — Estabilização SSR & Build:** ✅ Concluída (`force-dynamic`, `RelativeTime`/`ClockTime`, `proxy.ts`, `forceWorkerThreads`).
 - **Fase 1.5 — Conversations Analytics:** ✅ Concluída (8 indicadores no `/dashboard` + fila de atenção).
 - **Fase 2 — Colaboradora Digital (Gemini + Tools):** ✅ Concluída (Tela `/dashboard/agent`, `lib/gemini/agent.ts`, trava dupla `agent_enabled`, `save_long_term_memory`, `update_lead_stage`, `handoff_to_human`, **`notify_human`**).
+- **Fase 2.5 — IA Assistiva & Controle do Inbox:** ✅ Concluída (rascunho sob demanda sem envio, fechar conversa visualmente, toggle global da IA na sidebar, skeletons e fallback de atualização do Inbox, corte de mensagens antigas no webhook).
 - **Fase 3 — CRM Kanban & Dashboard Completo:** Tela `/dashboard/crm` com drag-and-drop nos 5 estágios e dashboard gerencial completo.
 - **Fase 4 — Agenda (Google Calendar) & Polimento:** OAuth Google Calendar, `/dashboard/agenda`, tools de agendamento e painel QR Code em `/dashboard/whatsapp`.
 

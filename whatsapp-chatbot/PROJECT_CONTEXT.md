@@ -62,6 +62,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
    - A IA só pode responder quando `conversations.agent_enabled === true`.
    - Na Fase 2, o orquestrador deve checar `agent_enabled` **antes** de chamar o Gemini e **novamente antes** de enviar a resposta para a Evolution API (evitando race condition se um humano assumir durante a geração).
    - **Freio global por empresa:** `ai_settings.is_enabled` (default `false`). Webhook e orquestrador exigem empresa **e** conversa liberadas. Desligar a empresa impede qualquer resposta automática, mesmo com a conversa em `agent_enabled = true` — proteção contra usar um número pessoal durante testes.
+   - **Corte de mensagem antiga:** o webhook ignora mensagens com `messageTimestamp` acima de `EVOLUTION_MAX_MESSAGE_AGE_SECONDS` (padrão 300s). Ao reconectar o WhatsApp, a Evolution reenvia histórico como `messages.upsert`; sem o corte, a IA responderia conversas antigas.
 4. **Renderização Dinâmica e Hidratação Segura (Fase 1.25):**
    - `cacheComponents` foi desabilitado em `next.config.ts` para evitar bloqueio de prerender com `Date.now()` em `DashboardLayout` (`supabase.auth.getUser()`).
    - Rotas autenticadas usam `export const dynamic = "force-dynamic"`.
@@ -87,17 +88,20 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 - **Envio Manual (`/api/messages/send`):**
   - Envia texto via Evolution API (`lib/evolution/client.ts`) e salva `sender_type = "human"`.
 - **Caixa de Entrada (`/dashboard/conversations`):**
+  - Abre na tela inicial ("Selecione uma conversa"); o chat só abre ao clicar em um contato.
   - Layout 3 colunas responsivo (mobile 1 coluna por vez):
     - Esquerda: lista de contatos com busca, filtros (`Todas`, `Urgentes`, `Aguardando`, `IA`, `Humano`), status e preview.
-    - Centro: histórico de mensagens (`contact`, `ai`, `human`, `system`) + `AiControlBanner` com **"Assumir conversa"** / **"Devolver para IA"** e banner de urgência (`notify_human`).
+    - Centro: histórico de mensagens (`contact`, `ai`, `human`, `system`) + `AiControlBanner` com **"Assumir conversa"** / **"Devolver para IA"** e banner de urgência (`notify_human`). O botão de voltar fecha o chat visualmente sem alterar o banco.
     - Direita: perfil do cliente (nome, telefone, estágio CRM, tags, observações, memória de longo prazo e métricas da conversa).
-  - **Supabase Realtime:** Atualiza `conversations` (incluindo `INSERT` de novas conversas sem F5) e `messages` em tempo real.
+  - **Supabase Realtime:** Atualiza `conversations` (incluindo `INSERT` de novas conversas sem F5) e `messages` em tempo real. Fallback de atualização ao recuperar foco e a cada 15 segundos, além de skeletons no carregamento.
+  - **Rascunho assistido:** botão **"Sugerir com IA"** no composer preenche o campo para revisão humana. Nunca envia nem grava em `messages` e funciona com a IA da empresa desligada.
+  - **Controle global da IA:** toggle **IA** na sidebar (desktop) e indicador verde/vermelho no item "Configurar IA" (mobile), alterando `ai_settings.is_enabled`.
 - **Visão Operacional (`/dashboard`):**
   - 8 cards de métricas conectados à view `conversation_analytics_summary` (total, IA, humano, urgentes, aguardando resposta, aguardando cliente, handoffs e tempo médio de resposta).
   - **Fila de atenção:** top 5 conversas urgentes ou aguardando resposta, com link para o inbox.
 
 ### Colaboradora Digital (Fase 2)
-- **Tela `/dashboard/agent`:** persiste `ai_settings` (identidade, tom de voz, catálogo, horários, instruções, `auto_pause_on_urgent` e o kill switch `is_enabled`) com modelos prontos por nicho.
+- **Tela `/dashboard/agent`:** persiste `ai_settings` (identidade, tom de voz, catálogo, horários, instruções e `auto_pause_on_urgent`) com modelos prontos por nicho. O kill switch `is_enabled` é controlado pelo toggle global da sidebar.
 - **Orquestrador (`lib/gemini/agent.ts`):** acionado pelo webhook quando `agent_enabled === true` **e** `ai_settings.is_enabled === true`.
   - Contexto completo: `ai_settings`, empresa, contato, `long_term_memory`, estágio do lead e últimas 20 mensagens.
   - Modelo padrão `gemini-3.5-flash-lite` (configurável por `GEMINI_MODEL`) com retry curto para 429/5xx.
@@ -106,6 +110,14 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Respostas obsoletas são descartadas quando uma mensagem mais nova do cliente chegou durante a geração.
 - **Tools:** `save_long_term_memory`, `update_lead_stage`, `handoff_to_human` e `notify_human`.
 - **Idempotência:** o webhook ignora mensagens já persistidas por `external_message_id`, evitando duplicação do eco `fromMe` de envios do painel e da IA.
+- **Proteção contra histórico:** mensagens com `messageTimestamp` mais antigo que `EVOLUTION_MAX_MESSAGE_AGE_SECONDS` (padrão 300s) são ignoradas antes de qualquer processamento, evitando respostas da IA a conversas antigas após reconexão do WhatsApp.
+
+### IA Assistiva e Controle do Inbox (Fase 2.5)
+- **Rascunho sob demanda:** `lib/gemini/draft.ts` + `generateAiDraftAction` geram texto usando o mesmo contexto do agente, **sem tools, sem envio e sem persistência**. O botão "Sugerir com IA" apenas preenche o composer para revisão.
+- **Fechar conversa visualmente:** o header do chat tem botão de voltar que limpa `selectedId` e retorna à tela inicial, sem alterar `status` ou `agent_enabled`.
+- **Controle global da IA:** toggle na sidebar grava `ai_settings.is_enabled` em toda a empresa, com indicador verde/vermelho no mobile.
+- **Skeletons:** `components/ui/skeleton.tsx`, loading da rota do Inbox e histórico de mensagens.
+- **Fallback de atualização:** além do Realtime, a lista e o chat se atualizam ao recuperar foco e a cada 15s.
 
 ### Placeholders Existentes
 - `app/dashboard/whatsapp/page.tsx` (reservado para painel de QR Code)
@@ -136,6 +148,12 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Orquestrador em `lib/gemini/agent.ts` acionado pelo webhook quando `agent_enabled === true`.
   - Contexto completo: `ai_settings`, `long_term_memory`, estágio do lead, últimas mensagens e trava dupla de `agent_enabled`.
   - Tools nativas: `save_long_term_memory`, `update_lead_stage`, `handoff_to_human` e **`notify_human`**.
+- **Fase 2.5 — IA Assistiva & Controle do Inbox:** ✅ Concluída
+  - Rascunho "Sugerir com IA" no composer (sem envio automático).
+  - Fechar conversa visualmente e tela inicial no Inbox.
+  - Toggle global da IA na sidebar + indicador mobile.
+  - Skeletons e fallback de atualização do Inbox.
+  - Corte de mensagens antigas no webhook (proteção para número pessoal).
 - **Fase 3 — CRM Kanban & Dashboard Completo:**
   - Tela `/dashboard/crm` com drag-and-drop nos 5 estágios (`Novo Lead`, `Qualificado`, `Proposta`, `Fechado`, `Perdido`).
   - Expansão do `/dashboard` com fila de atenção e leads do dia.

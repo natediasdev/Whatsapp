@@ -34,12 +34,21 @@ export default async function DashboardLayout({
     .eq("is_urgent", true)
     .neq("status", "closed");
 
+  const { data: aiSettings } = profile?.company_id
+    ? await supabase
+        .from("ai_settings")
+        .select("is_enabled")
+        .eq("company_id", profile.company_id)
+        .maybeSingle()
+    : { data: null };
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
       <AppSidebar
         companyName={companyData?.name ?? "Minha Empresa"}
         userName={profile?.full_name ?? user.email ?? "Operador"}
         whatsappConnected={Boolean(companyData?.whatsapp_connected)}
+        aiEnabled={aiSettings?.is_enabled === true}
         urgentCount={urgentCount ?? 0}
       />
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden pb-14 md:pb-0">

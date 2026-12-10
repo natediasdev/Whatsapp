@@ -1,73 +1,30 @@
 import {
-  GoogleGenAI,
   createPartFromFunctionCall,
   createPartFromFunctionResponse,
   type Content,
   type GenerateContentConfig,
-  type GenerateContentParameters,
-  type GenerateContentResponse,
 } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendEvolutionTextMessage } from "@/lib/evolution/client";
+import {
+  buildContents,
+  loadConversation,
+  loadConversationContext,
+} from "@/lib/gemini/context";
+import {
+  createGeminiClient,
+  generateWithRetry,
+  getGeminiModel,
+} from "@/lib/gemini/generation";
 import { buildSystemPrompt } from "@/lib/gemini/prompt";
 import {
   executeToolCall,
   GEMINI_TOOL_DECLARATIONS,
 } from "@/lib/gemini/tools";
 
-const HISTORY_LIMIT = 20;
 const MAX_TOOL_ROUNDS = 4;
 const MAX_REPLY_LENGTH = 4000;
-const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const MAX_GENERATION_ATTEMPTS = 2;
-
-interface AgentConversation {
-  id: string;
-  company_id: string;
-  contact_id: string;
-  agent_enabled: boolean;
-  status: string;
-}
-
-interface AgentMessage {
-  id: string;
-  sender_type: "contact" | "ai" | "human" | "system";
-  content: string;
-  created_at: string;
-}
-
-interface AgentCompany {
-  id: string;
-  name: string;
-  evolution_instance_name: string | null;
-  evolution_instance_token: string | null;
-}
-
-interface AgentContact {
-  id: string;
-  phone: string;
-  name: string | null;
-  tags: string[] | null;
-  notes: string | null;
-  long_term_memory: string | null;
-}
-
-interface AgentSettings {
-  company_display_name: string;
-  company_description: string;
-  tone_of_voice: string;
-  services_catalog: string;
-  business_hours: string;
-  system_instructions: string;
-  auto_pause_on_urgent: boolean;
-  is_enabled: boolean;
-}
-
-interface AgentLead {
-  id: string;
-  stage: "novo_lead" | "qualificado" | "proposta" | "fechado" | "perdido";
-}
 
 export type AgentRunResult =
   | { status: "replied"; messageId: string | null }
@@ -129,68 +86,6 @@ async function isLatestContactMessage(
 }
 
 /**
- * Agrupa mensagens consecutivas do mesmo papel para manter o histórico
- * compatível com o formato esperado pelo Gemini.
- */
-function buildContents(messages: AgentMessage[]): Content[] {
-  const contents: Content[] = [];
-
-  for (const message of messages) {
-    if (message.sender_type === "system") continue;
-
-    const text = message.content?.trim();
-    if (!text) continue;
-
-    const role = message.sender_type === "contact" ? "user" : "model";
-    const last = contents.at(-1);
-
-    if (last?.role === role && last.parts) {
-      last.parts.push({ text });
-    } else {
-      contents.push({ role, parts: [{ text }] });
-    }
-  }
-
-  return contents;
-}
-
-function isRetryableGenerationError(error: unknown): boolean {
-  const status = (error as { status?: unknown }).status;
-  return (
-    typeof status === "number" && [429, 500, 502, 503, 504].includes(status)
-  );
-}
-
-/**
- * Retry curto para indisponibilidade/limite do Gemini, comum em picos.
- */
-async function generateWithRetry(
-  ai: GoogleGenAI,
-  params: GenerateContentParameters
-): Promise<GenerateContentResponse> {
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt += 1) {
-    try {
-      return await ai.models.generateContent(params);
-    } catch (error) {
-      lastError = error;
-
-      if (
-        attempt === MAX_GENERATION_ATTEMPTS ||
-        !isRetryableGenerationError(error)
-      ) {
-        throw error;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
-    }
-  }
-
-  throw lastError;
-}
-
-/**
  * Orquestrador da Colaboradora Digital.
  *
  * Executa o Gemini com o contexto completo da empresa e do cliente, respeita o
@@ -210,22 +105,16 @@ export async function runGeminiAgent({
 
   const supabase = createAdminClient();
 
-  const { data: conversationData, error: conversationError } = await supabase
-    .from("conversations")
-    .select("id, company_id, contact_id, agent_enabled, status")
-    .eq("id", conversationId)
-    .maybeSingle();
+  const loaded = await loadConversation(supabase, conversationId);
 
-  if (conversationError) {
-    console.error("[Gemini Agent] Falha ao carregar conversa", conversationError);
-    return { status: "failed", reason: "conversation_load_failed" };
+  if (!loaded.ok) {
+    if (loaded.reason === "conversation_load_failed") {
+      return { status: "failed", reason: loaded.reason };
+    }
+    return { status: "skipped", reason: loaded.reason };
   }
 
-  const conversation = conversationData as AgentConversation | null;
-
-  if (!conversation) {
-    return { status: "skipped", reason: "conversation_not_found" };
-  }
+  const conversation = loaded.conversation;
 
   if (!conversation.agent_enabled) {
     return { status: "skipped", reason: "agent_disabled" };
@@ -235,54 +124,13 @@ export async function runGeminiAgent({
     return { status: "skipped", reason: "conversation_closed" };
   }
 
-  const [
-    { data: contactData },
-    { data: companyData },
-    { data: settingsData },
-    { data: leadData },
-    { data: historyData },
-  ] = await Promise.all([
-    supabase
-      .from("contacts")
-      .select("id, phone, name, tags, notes, long_term_memory")
-      .eq("id", conversation.contact_id)
-      .maybeSingle(),
-    supabase
-      .from("companies")
-      .select(
-        "id, name, evolution_instance_name, evolution_instance_token"
-      )
-      .eq("id", conversation.company_id)
-      .maybeSingle(),
-    supabase
-      .from("ai_settings")
-      .select(
-        "company_display_name, company_description, tone_of_voice, services_catalog, business_hours, system_instructions, auto_pause_on_urgent, is_enabled"
-      )
-      .eq("company_id", conversation.company_id)
-      .maybeSingle(),
-    supabase
-      .from("leads")
-      .select("id, stage")
-      .eq("company_id", conversation.company_id)
-      .eq("contact_id", conversation.contact_id)
-      .maybeSingle(),
-    supabase
-      .from("messages")
-      .select("id, sender_type, content, created_at")
-      .eq("conversation_id", conversationId)
-      .order("created_at", { ascending: false })
-      .limit(HISTORY_LIMIT),
-  ]);
+  const contextLoaded = await loadConversationContext(supabase, conversation);
 
-  const contact = contactData as AgentContact | null;
-  const company = companyData as AgentCompany | null;
-  const settings = settingsData as AgentSettings | null;
-  const lead = leadData as AgentLead | null;
-
-  if (!contact || !company) {
-    return { status: "skipped", reason: "context_not_found" };
+  if (!contextLoaded.ok) {
+    return { status: "skipped", reason: contextLoaded.reason };
   }
+
+  const { contact, company, settings, lead, history } = contextLoaded.context;
 
   if (!settings) {
     return { status: "skipped", reason: "ai_settings_not_configured" };
@@ -292,7 +140,6 @@ export async function runGeminiAgent({
     return { status: "skipped", reason: "company_agent_disabled" };
   }
 
-  const history = ((historyData ?? []) as AgentMessage[]).slice().reverse();
   const contents = buildContents(history);
 
   if (contents.length === 0) {
@@ -319,8 +166,8 @@ export async function runGeminiAgent({
     tools: [{ functionDeclarations: GEMINI_TOOL_DECLARATIONS }],
   };
 
-  const ai = new GoogleGenAI({ apiKey });
-  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const ai = createGeminiClient(apiKey);
+  const model = getGeminiModel();
 
   let response;
   try {

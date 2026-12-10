@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
 import {
   Bot,
   Calendar,
   Kanban,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MessageSquare,
   Settings,
@@ -16,11 +18,13 @@ import {
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { Badge } from "@/components/ui/badge";
+import { setCompanyAiEnabledAction } from "@/app/dashboard/agent/actions";
 
 interface AppSidebarProps {
   companyName: string;
   userName: string;
   whatsappConnected: boolean;
+  aiEnabled: boolean;
   urgentCount?: number;
 }
 
@@ -62,10 +66,38 @@ export function AppSidebar({
   companyName,
   userName,
   whatsappConnected,
+  aiEnabled,
   urgentCount = 0,
 }: AppSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const [aiOn, setAiOn] = useState(aiEnabled);
+  const [aiPending, setAiPending] = useState(false);
+
+  async function handleToggleAi() {
+    if (aiPending) return;
+
+    const next = !aiOn;
+    setAiOn(next);
+    setAiPending(true);
+
+    try {
+      const result = await setCompanyAiEnabledAction(next);
+
+      if (!result.ok) {
+        console.error("[AppSidebar] Falha ao alternar IA:", result.error);
+        setAiOn(!next);
+        return;
+      }
+
+      router.refresh();
+    } catch (error) {
+      console.error("[AppSidebar] Falha ao alternar IA:", error);
+      setAiOn(!next);
+    } finally {
+      setAiPending(false);
+    }
+  }
 
   async function handleSignOut() {
     const supabase = createClient();
@@ -92,7 +124,7 @@ export function AppSidebar({
           </div>
         </div>
 
-        <div className="px-3 pt-3">
+        <div className="px-3 pt-3 space-y-2">
           <div className="flex items-center justify-between rounded-lg border border-border bg-background/60 px-2.5 py-1.5 text-xs">
             <span className="text-muted-foreground">WhatsApp</span>
             <Badge variant={whatsappConnected ? "ai" : "destructive"}>
@@ -105,6 +137,50 @@ export function AppSidebar({
               {whatsappConnected ? "Conectado" : "Offline"}
             </Badge>
           </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={aiOn}
+            aria-label={aiOn ? "Desligar IA da empresa" : "Ligar IA da empresa"}
+            onClick={handleToggleAi}
+            disabled={aiPending}
+            title="Liga/desliga a IA para toda a empresa"
+            className={cn(
+              "flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs transition-colors cursor-pointer disabled:opacity-60",
+              aiOn
+                ? "border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/15"
+                : "border-border bg-background/60 hover:bg-accent/60"
+            )}
+          >
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              <Bot
+                className={cn(
+                  "h-3.5 w-3.5",
+                  aiOn ? "text-emerald-400" : "text-muted-foreground"
+                )}
+              />
+              IA
+            </span>
+            <span
+              className={cn(
+                "flex items-center gap-1.5 font-medium",
+                aiOn ? "text-emerald-300" : "text-muted-foreground"
+              )}
+            >
+              {aiPending ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    aiOn ? "bg-emerald-400" : "bg-red-400"
+                  )}
+                />
+              )}
+              {aiOn ? "Ligada" : "Desligada"}
+            </span>
+          </button>
         </div>
 
         <nav className="flex-1 space-y-1 p-3">
@@ -173,7 +249,19 @@ export function AppSidebar({
                 isActive ? "text-primary" : "text-muted-foreground"
               )}
             >
-              <Icon className="h-4 w-4" />
+              <span className="relative">
+                <Icon className="h-4 w-4" />
+                {item.href === "/dashboard/agent" && (
+                  <span
+                    aria-hidden="true"
+                    title={aiOn ? "IA ligada" : "IA desligada"}
+                    className={cn(
+                      "absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full",
+                      aiOn ? "bg-emerald-400" : "bg-red-400"
+                    )}
+                  />
+                )}
+              </span>
               <span>{item.label.split(" ")[0]}</span>
             </Link>
           );
