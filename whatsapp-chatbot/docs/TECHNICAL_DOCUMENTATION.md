@@ -89,11 +89,17 @@ whatsapp-chatbot/
 │       │   ├── loading.tsx               # Skeleton da rota do Inbox
 │       │   └── actions.ts                # Server Actions (Assumir/Devolver IA, Urgência, Perfil, Rascunho IA)
 │       ├── agent/page.tsx                # Configuração da IA (/dashboard/agent)
+│       ├── crm/
+│       │   ├── page.tsx                  # Kanban de leads (Server Component)
+│       │   ├── loading.tsx               # Skeleton do Kanban
+│       │   └── actions.ts                # updateLeadStageAction (drag-and-drop)
 │       └── whatsapp/page.tsx             # Placeholder painel QR Code (/dashboard/whatsapp)
 ├── components/
 │   ├── ui/                               # Primitivos Shadcn UI + client-time.tsx + skeleton.tsx
 │   ├── layout/
 │   │   └── app-sidebar.tsx               # Navegação desktop + bottom bar mobile + toggle global da IA
+│   ├── crm/
+│   │   └── crm-board.tsx                 # Kanban client-side (drag-and-drop + seletor mobile)
 │   └── chat/
 │       ├── conversations-workspace.tsx   # Orquestrador cliente + Realtime + fallback periódico
 │       ├── conversation-list.tsx         # Coluna esquerda (busca, filtros, badges)
@@ -174,6 +180,15 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 - O botão de voltar (seta) no header fecha o chat visualmente (`selectedId = null`), sem alterar `status` ou `agent_enabled` no banco.
 - O toggle **IA** da sidebar altera `ai_settings.is_enabled` para toda a empresa, com indicador verde/vermelho também no mobile.
 - O botão **"Sugerir com IA"** no composer gera um rascunho apenas para revisão. Não envia, não grava em `messages` e não usa tools; funciona mesmo com a IA da empresa desligada.
+
+### 5.4. CRM Kanban (`/dashboard/crm`)
+- A página carrega até 500 `leads` com o contato embutido (`contact:contacts(id, name, phone, tags)`), ordenados por `updated_at`.
+- O board agrupa em 5 colunas: `novo_lead`, `qualificado`, `proposta`, `fechado` e `perdido`.
+- Desktop: arrastar o card (`HTML5 drag-and-drop`) e soltar na coluna. Mobile: seletor de estágio no rodapé do card.
+- `updateLeadStageAction({ leadId, stage })` valida com Zod, confirma o lead via RLS, atualiza `leads.stage`/`updated_at` e insere `audit_events` (`stage_changed`, `actor_type = "human"`, `source = "crm_kanban"`).
+- A UI aplica atualização otimista e reverte em caso de erro.
+- Sem Realtime dedicado em `leads`: o board atualiza ao recuperar foco e a cada 20 segundos, refletindo também mudanças feitas pela tool `update_lead_stage` da IA.
+- Totais exibidos: quantidade de leads, valor em aberto (novo/qualificado/proposta) e valor fechado.
 
 ---
 
@@ -271,7 +286,7 @@ sequenceDiagram
 - **Fase 1.5 — Conversations Analytics:** ✅ Concluída (8 indicadores no `/dashboard` + fila de atenção).
 - **Fase 2 — Colaboradora Digital (Gemini + Tools):** ✅ Concluída (Tela `/dashboard/agent`, `lib/gemini/agent.ts`, trava dupla `agent_enabled`, `save_long_term_memory`, `update_lead_stage`, `handoff_to_human`, **`notify_human`**).
 - **Fase 2.5 — IA Assistiva & Controle do Inbox:** ✅ Concluída (rascunho sob demanda sem envio, fechar conversa visualmente, toggle global da IA na sidebar, skeletons e fallback de atualização do Inbox, corte de mensagens antigas no webhook).
-- **Fase 3 — CRM Kanban & Dashboard Completo:** Tela `/dashboard/crm` com drag-and-drop nos 5 estágios e dashboard gerencial completo.
+- **Fase 3 — CRM Kanban:** ✅ Concluída (`/dashboard/crm` com 5 estágios, drag-and-drop nativo, seletor mobile, totais e auditoria `stage_changed`).
 - **Fase 4 — Agenda (Google Calendar) & Polimento:** OAuth Google Calendar, `/dashboard/agenda`, tools de agendamento e painel QR Code em `/dashboard/whatsapp`.
 
 ---

@@ -96,6 +96,12 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - **Supabase Realtime:** Atualiza `conversations` (incluindo `INSERT` de novas conversas sem F5) e `messages` em tempo real. Fallback de atualização ao recuperar foco e a cada 15 segundos, além de skeletons no carregamento.
   - **Rascunho assistido:** botão **"Sugerir com IA"** no composer preenche o campo para revisão humana. Nunca envia nem grava em `messages` e funciona com a IA da empresa desligada.
   - **Controle global da IA:** toggle **IA** na sidebar (desktop) e indicador verde/vermelho no item "Configurar IA" (mobile), alterando `ai_settings.is_enabled`.
+- **CRM Kanban (`/dashboard/crm`):**
+  - 5 colunas (`Novo Lead`, `Qualificado`, `Proposta`, `Fechado`, `Perdido`) com contagem, valor em aberto e valor fechado.
+  - Drag-and-drop nativo (HTML5, sem biblioteca nova) no desktop e seletor de estágio no mobile.
+  - Cards com contato, telefone, tags, valor estimado e tempo no estágio.
+  - Movimentação via `updateLeadStageAction`, com atualização otimista e registro em `audit_events` (`stage_changed`, `actor_type = "human"`).
+  - Atualização automática a cada 20s e ao recuperar foco (cobre mudanças feitas pela IA via tool).
 - **Visão Operacional (`/dashboard`):**
   - 8 cards de métricas conectados à view `conversation_analytics_summary` (total, IA, humano, urgentes, aguardando resposta, aguardando cliente, handoffs e tempo médio de resposta).
   - **Fila de atenção:** top 5 conversas urgentes ou aguardando resposta, com link para o inbox.
@@ -121,7 +127,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 
 ### Placeholders Existentes
 - `app/dashboard/whatsapp/page.tsx` (reservado para painel de QR Code)
-- Links `/dashboard/crm` e `/dashboard/agenda` na sidebar (rotas das Fases 3 e 4)
+- Link `/dashboard/agenda` na sidebar (rota da Fase 4)
 
 ---
 
@@ -154,9 +160,11 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Toggle global da IA na sidebar + indicador mobile.
   - Skeletons e fallback de atualização do Inbox.
   - Corte de mensagens antigas no webhook (proteção para número pessoal).
-- **Fase 3 — CRM Kanban & Dashboard Completo:**
-  - Tela `/dashboard/crm` com drag-and-drop nos 5 estágios (`Novo Lead`, `Qualificado`, `Proposta`, `Fechado`, `Perdido`).
-  - Expansão do `/dashboard` com fila de atenção e leads do dia.
+- **Fase 3 — CRM Kanban:** ✅ Concluída
+  - `/dashboard/crm` com 5 estágios, drag-and-drop nativo no desktop e seletor no mobile.
+  - Cards com contato, valor estimado e tempo no estágio; totais em aberto e fechado.
+  - `updateLeadStageAction` com RLS, atualização otimista e auditoria `stage_changed`.
+  - Atualização periódica para refletir movimentações feitas pela IA.
 - **Fase 4 — Agenda (Google Calendar) & Polimento:**
   - OAuth Google Calendar + tela `/dashboard/agenda`.
   - Tools de agenda no Gemini (`check_calendar_availability`, `create_appointment`).

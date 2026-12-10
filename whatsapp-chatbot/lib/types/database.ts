@@ -104,6 +104,11 @@ export interface Lead {
   updated_at: string;
 }
 
+/** Lead enriquecido com o contato para o Kanban do CRM */
+export interface LeadWithContact extends Lead {
+  contact: Pick<Contact, "id" | "name" | "phone" | "tags"> | null;
+}
+
 export interface AiSettings {
   id: string;
   company_id: string;
