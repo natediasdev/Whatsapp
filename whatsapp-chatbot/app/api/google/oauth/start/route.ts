@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { canManageCompanyIntegrations } from "@/lib/auth/access";
 import {
   GOOGLE_CALENDAR_SCOPE,
   isGoogleCalendarConfigured,
@@ -22,6 +23,18 @@ export async function GET(request: Request) {
   if (!user) {
     return NextResponse.redirect(
       new URL("/auth/login", request.url)
+    );
+  }
+
+  const { data: profile } = await supabase
+    .from("users")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+
+  if (!canManageCompanyIntegrations(profile?.role)) {
+    return NextResponse.redirect(
+      new URL("/dashboard/agenda?google=forbidden", request.url)
     );
   }
 

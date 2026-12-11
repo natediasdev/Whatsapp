@@ -108,9 +108,10 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Atualização automática a cada 20s e ao recuperar foco (cobre mudanças feitas pela IA via tool).
   - Atalho **"Conversa"** em cada card abre o contato no Inbox (`/dashboard/conversations?contact=<id>`).
 - **Agenda (`/dashboard/agenda`):**
-  - Conexão/desconexão do Google Calendar via OAuth (`/api/google/oauth/start` e `/callback`).
+  - Conexão/desconexão do Google Calendar via OAuth (`/api/google/oauth/start` e `/callback`), restrita a `owner`/`admin`.
   - Lista de compromissos futuros da tabela `appointments`, agrupados por dia (fuso `America/Sao_Paulo`), com contato, horário e origem (`IA`/humano).
-  - Status visual da conexão e mensagens de erro amigáveis para credenciais ausentes ou autorização negada.
+  - Status visual da conexão, teste de conexão e mensagens de erro amigáveis para credenciais ausentes, autorização negada ou token expirado.
+  - Seletor de calendário (quando a conta tem calendários compartilhados com permissão de escrita); o padrão continua sendo `primary`.
 - **Conexão WhatsApp (`/dashboard/whatsapp`):**
   - Estado da instância Evolution, geração/exibição do QR Code e polling até a conexão abrir.
   - Atualiza `companies.whatsapp_connected` e o indicador da sidebar; permite desconectar (logout da instância).

@@ -36,7 +36,7 @@ flowchart TB
         WH["POST /api/webhooks/evolution"]
         SEND["POST /api/messages/send"]
         OAUTH["/api/google/oauth/start\n/api/google/oauth/callback"]
-        ACTIONS["Server Actions\n(toggleAiControl, resolveUrgency, updateProfile,\nupdateLeadStage, disconnectGoogle)"]
+        ACTIONS["Server Actions\n(toggleAiControl, resolveUrgency, updateProfile,\nupdateLeadStage, disconnectGoogle, selectCalendar)"]
         AGENT["lib/gemini/agent.ts\n(Fase 2: Orquestrador + Tools)"]
         UI["Dashboard UI\n(React 19 + Shadcn UI + Dark Mode)"]
     end
@@ -100,8 +100,8 @@ whatsapp-chatbot/
 │       │   ├── loading.tsx               # Skeleton do Kanban
 │       │   └── actions.ts                # updateLeadStageAction (drag-and-drop)
 │       ├── agenda/
-│       │   ├── page.tsx                  # Agenda + conexão Google Calendar
-│       │   └── actions.ts                # disconnectGoogleCalendarAction
+│       │   ├── page.tsx                  # Agenda + conexão/seletor de calendário Google
+│       │   └── actions.ts                # Conectar/desconectar, testar conexão e escolher calendário
 │       └── whatsapp/
 │           ├── page.tsx                  # Painel de conexão / QR Code
 │           └── actions.ts                # Estado, QR e logout da instância Evolution
@@ -123,9 +123,11 @@ whatsapp-chatbot/
 │       ├── chat-composer.tsx             # Envio manual + "Sugerir com IA"
 │       └── customer-profile-sidebar.tsx  # Coluna direita (perfil, CRM, memória, analytics)
 ├── lib/
+│   ├── auth/
+│   │   └── access.ts                     # Gate owner/admin para integrações da empresa
 │   ├── evolution/client.ts               # Cliente HTTP da Evolution API (envio, estado, QR, logout)
 │   ├── google/
-│   │   └── calendar.ts                   # OAuth/token, freeBusy e criação/remoção de eventos
+│   │   └── calendar.ts                   # OAuth/token, freeBusy, calendários e criação/remoção de eventos
 │   ├── gemini/
 │   │   ├── agent.ts                      # Orquestrador (tools, trava dupla, envio)
 │   │   ├── context.ts                    # Carga compartilhada de contexto + buildContents
@@ -214,8 +216,11 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 
 ### 5.5. Agenda (`/dashboard/agenda`)
 - OAuth: o botão **Conectar Google Calendar** abre `/api/google/oauth/start`, que gera um `state` em cookie `httpOnly` e redireciona ao consentimento do Google.
-- O callback (`/api/google/oauth/callback`) valida o `state`, troca o código por tokens e grava `google_refresh_token` + `google_calendar_id` (`primary`) em `companies`.
+- O callback (`/api/google/oauth/callback`) valida o `state`, troca o código por tokens e grava `google_refresh_token` + `google_calendar_id` (`primary`) em `companies`. Reconexões preservam o calendário já escolhido.
 - A tela lista `appointments` futuros (até 100) com contato, agrupados por dia no fuso `America/Sao_Paulo`, e mostra o status da conexão.
+- **Permissão:** conectar, desconectar, escolher calendário e testar a conexão são restritos a `owner`/`admin` (`users.role`). `agent` vê o status, mas não altera a integração (`lib/auth/access.ts`).
+- **Testar conexão** renova o access token e consulta o calendário configurado. Se o token foi revogado (ou expirou no modo *Testing*), a tela mostra **Conexão expirada**; se o calendário está inacessível, mostra **Calendário inacessível**.
+- **Escolher calendário** lista apenas calendários em que a conta conectada pode criar eventos (`calendarList?minAccessRole=writer`), permitindo usar um calendário compartilhado da empresa. O ID escolhido é salvo em `companies.google_calendar_id` e usado automaticamente pelas tools.
 - **Desconectar** limpa os tokens da empresa; eventos já criados permanecem na agenda do Google.
 - Se as credenciais não estiverem configuradas, a tela mostra aviso e as tools de agenda retornam erro amigável.
 
@@ -356,3 +361,5 @@ npm run dev
 4. Preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` (e `GOOGLE_REDIRECT_URI` se quiser fixar a URL).
 5. Abra `/dashboard/agenda` e clique em **Conectar Google Calendar**.
 6. Se o app OAuth estiver em modo *Testing*, adicione os e-mails de teste e lembre que o refresh token expira em ~7 dias.
+7. Para vender a clientes reais, publique o app OAuth e conclua a verificação do Google para os escopos de calendário (política de privacidade, domínio autorizado e justificativa dos escopos). Em produção o refresh token não expira por tempo.
+8. A Google Calendar API é gratuita; não há cobrança por evento criado ou consulta (existem cotas generosas por projeto/usuário).

@@ -170,3 +170,38 @@ npm run build
   no Google e notificações.
 - Revisar os erros pré-existentes de lint (`react-hooks/set-state-in-effect`).
 
+---
+
+## 2026-12-11 — Google Calendar: permissão, seletor de calendário e teste de conexão
+
+### Decisões
+
+- Integrações são configuração da empresa: **conectar, desconectar, testar e escolher calendário** ficam restritos a `owner`/`admin` (`users.role`). `agent` vê o status, mas não altera. Sem sistema novo de roles e sem migration.
+- O calendário padrão continua `primary`; o seletor só aparece sob demanda (link **Escolher calendário**) e lista apenas calendários com permissão de escrita (`calendarList?minAccessRole=writer`). Isso cobre o caso de calendário compartilhado da clínica/empresa.
+- Reconectar o Google **preserva** o calendário já escolhido (o callback só aplica `primary` quando a coluna está vazia).
+- Para desenvolvimento, o app OAuth pode ficar em **Testing** (refresh token expira em ~7 dias). Para clientes reais, é necessário publicar e passar pela verificação do Google. A Calendar API é gratuita.
+
+### Arquivos alterados
+
+| Arquivo | Mudança |
+| :--- | :--- |
+| `lib/auth/access.ts` | `canManageCompanyIntegrations(role)`: gate `owner`/`admin` |
+| `lib/google/calendar.ts` | Escopo `calendar.calendarlist.readonly`, `listGoogleCalendars` e `getGoogleCalendarInfo` |
+| `app/dashboard/agenda/actions.ts` | Guard de role em todas as ações; `testGoogleCalendarConnectionAction`; `selectGoogleCalendarAction` |
+| `app/dashboard/agenda/page.tsx` | Botões por role, estado de conexão expirada/inacessível, seletor de calendário e feedbacks novos |
+| `app/api/google/oauth/start/route.ts` | Bloqueia início do OAuth para `agent` |
+| `app/api/google/oauth/callback/route.ts` | Revalida role e preserva `google_calendar_id` existente |
+| `PROJECT_CONTEXT.md` | Agenda atualizada com permissão, seletor e teste de conexão |
+| `docs/TECHNICAL_DOCUMENTATION.md` | Seção 5.5, árvore de arquivos e setup do Google atualizados |
+
+### Validações
+
+- `npx tsc --noEmit` ✅
+- `npx eslint app/dashboard/agenda app/api/google/oauth lib/google/calendar.ts lib/auth/access.ts` ✅
+- `npm run build` ✅ — rotas `/dashboard/agenda`, `/api/google/oauth/start` e `/api/google/oauth/callback` compiladas.
+
+### Observações
+
+- Conexões feitas antes desta atualização precisam ser refeitas para conceder o novo escopo de leitura da lista de calendários; a tela orienta a reconectar se a listagem falhar.
+- O botão **Testar conexão** cobre a lacuna de status: antes a tela mostrava “Conectado” apenas pela existência do refresh token, mesmo se ele tivesse sido revogado.
+

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { canManageCompanyIntegrations } from "@/lib/auth/access";
 import {
   DEFAULT_GOOGLE_CALENDAR_ID,
   exchangeGoogleCodeForTokens,
@@ -45,13 +46,23 @@ export async function GET(request: NextRequest) {
 
   const { data: profile } = await supabase
     .from("users")
-    .select("company_id")
+    .select("company_id, role")
     .eq("id", user.id)
     .single();
 
   if (!profile?.company_id) {
     return redirectTo(request, "company_not_found");
   }
+
+  if (!canManageCompanyIntegrations(profile.role)) {
+    return redirectTo(request, "forbidden");
+  }
+
+  const { data: company } = await supabase
+    .from("companies")
+    .select("google_calendar_id")
+    .eq("id", profile.company_id)
+    .maybeSingle();
 
   try {
     const origin = new URL(request.url).origin;
@@ -64,7 +75,8 @@ export async function GET(request: NextRequest) {
       .from("companies")
       .update({
         google_refresh_token: tokens.refreshToken,
-        google_calendar_id: DEFAULT_GOOGLE_CALENDAR_ID,
+        google_calendar_id:
+          company?.google_calendar_id || DEFAULT_GOOGLE_CALENDAR_ID,
         updated_at: new Date().toISOString(),
       })
       .eq("id", profile.company_id);

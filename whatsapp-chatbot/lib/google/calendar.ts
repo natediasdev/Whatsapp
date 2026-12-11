@@ -3,8 +3,10 @@ const CALENDAR_API_URL = "https://www.googleapis.com/calendar/v3";
 
 export const GOOGLE_CALENDAR_TIME_ZONE = "America/Sao_Paulo";
 export const GOOGLE_CALENDAR_SCOPE =
-  "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy";
+  "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/calendar.calendarlist.readonly";
 export const DEFAULT_GOOGLE_CALENDAR_ID = "primary";
+
+const GOOGLE_REQUEST_TIMEOUT_MS = 8000;
 
 export interface GoogleBusyInterval {
   start: string;
@@ -16,6 +18,19 @@ export interface GoogleCalendarEvent {
   htmlLink: string | null;
   start: string | null;
   end: string | null;
+}
+
+export interface GoogleCalendarEntry {
+  id: string;
+  summary: string;
+  primary: boolean;
+  accessRole: string;
+}
+
+export interface GoogleCalendarInfo {
+  id: string;
+  summary: string;
+  timeZone: string | null;
 }
 
 interface TokenResponse {
@@ -44,6 +59,24 @@ interface CalendarEventResponse {
   htmlLink?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
+  error?: { message?: string };
+}
+
+interface CalendarListResponse {
+  items?: Array<{
+    id?: string;
+    summary?: string;
+    primary?: boolean;
+    accessRole?: string;
+    deleted?: boolean;
+  }>;
+  error?: { message?: string };
+}
+
+interface CalendarInfoResponse {
+  id?: string;
+  summary?: string;
+  timeZone?: string;
   error?: { message?: string };
 }
 
@@ -154,6 +187,70 @@ export async function refreshGoogleAccessToken(
 
 function calendarPath(calendarId: string): string {
   return encodeURIComponent(calendarId || DEFAULT_GOOGLE_CALENDAR_ID);
+}
+
+/**
+ * Lista os calendários em que a conta conectada pode criar eventos (writer ou
+ * owner). Usado no seletor de calendário da agenda — calendários somente
+ * leitura ficam de fora.
+ */
+export async function listGoogleCalendars(
+  accessToken: string
+): Promise<GoogleCalendarEntry[]> {
+  const response = await fetch(
+    `${CALENDAR_API_URL}/users/me/calendarList?minAccessRole=writer&maxResults=250`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS),
+    }
+  );
+
+  const data = await parseJson<CalendarListResponse>(response);
+
+  if (!response.ok) {
+    throw new Error(
+      data.error?.message ?? "Falha ao listar os calendários do Google."
+    );
+  }
+
+  return (data.items ?? [])
+    .filter((item) => Boolean(item.id) && !item.deleted)
+    .map((item) => ({
+      id: item.id as string,
+      summary: item.summary || (item.id as string),
+      primary: Boolean(item.primary),
+      accessRole: item.accessRole ?? "writer",
+    }));
+}
+
+/** Lê os metadados do calendário; valida token e acesso numa só chamada. */
+export async function getGoogleCalendarInfo(input: {
+  accessToken: string;
+  calendarId: string;
+}): Promise<GoogleCalendarInfo> {
+  const response = await fetch(
+    `${CALENDAR_API_URL}/calendars/${calendarPath(input.calendarId)}?fields=id,summary,timeZone`,
+    {
+      headers: { Authorization: `Bearer ${input.accessToken}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS),
+    }
+  );
+
+  const data = await parseJson<CalendarInfoResponse>(response);
+
+  if (!response.ok || !data.id) {
+    throw new Error(
+      data.error?.message ?? "Falha ao acessar o calendário do Google."
+    );
+  }
+
+  return {
+    id: data.id,
+    summary: data.summary ?? data.id,
+    timeZone: data.timeZone ?? null,
+  };
 }
 
 /** Consulta os intervalos ocupados (freeBusy) da agenda no período. */
