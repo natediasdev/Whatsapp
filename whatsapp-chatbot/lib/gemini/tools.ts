@@ -1,9 +1,22 @@
 import { Type, type FunctionCall, type FunctionDeclaration } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import {
+  DEFAULT_GOOGLE_CALENDAR_ID,
+  GOOGLE_CALENDAR_TIME_ZONE,
+  createGoogleCalendarEvent,
+  deleteGoogleCalendarEvent,
+  getGoogleCalendarBusyIntervals,
+  refreshGoogleAccessToken,
+} from "@/lib/google/calendar";
 
 const MAX_MEMORY_LENGTH = 6000;
 const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
+const BRAZIL_OFFSET = "-03:00";
+const MAX_APPOINTMENT_DAYS = 180;
+const BUSINESS_START_HOUR = 9;
+const BUSINESS_END_HOUR = 18;
+const SLOT_STEP_MINUTES = 30;
 
 const memorySchema = z.object({
   fact: z.string().trim().min(3).max(500),
@@ -26,6 +39,29 @@ const leadStageSchema = z.object({
 
 const reasonSchema = z.object({
   reason: z.string().trim().min(3).max(500),
+});
+
+const availabilitySchema = z.object({
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use o formato YYYY-MM-DD."),
+  duration_minutes: z.preprocess(
+    (value) =>
+      value === null || value === undefined || value === "" ? undefined : value,
+    z.coerce.number().int().min(15).max(240).optional()
+  ),
+});
+
+const appointmentSchema = z.object({
+  start_time: z.string().trim().min(10),
+  duration_minutes: z.preprocess(
+    (value) =>
+      value === null || value === undefined || value === "" ? undefined : value,
+    z.coerce.number().int().min(15).max(240).optional()
+  ),
+  title: z.string().trim().min(3).max(160).optional(),
+  notes: z.string().trim().max(1000).optional(),
 });
 
 export interface ToolExecutionContext {
@@ -109,6 +145,58 @@ export const GEMINI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
       },
       required: ["reason"],
+    },
+  },
+  {
+    name: "check_calendar_availability",
+    description:
+      "Consulta os horários livres na agenda do Google para uma data. Use antes de propor ou confirmar qualquer agendamento.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        date: {
+          type: Type.STRING,
+          description:
+            "Data desejada no formato YYYY-MM-DD (ex.: 2026-12-15).",
+        },
+        duration_minutes: {
+          type: Type.NUMBER,
+          description:
+            "Duração estimada do atendimento em minutos (15 a 240). Padrão: 60.",
+        },
+      },
+      required: ["date"],
+    },
+  },
+  {
+    name: "create_appointment",
+    description:
+      "Confirma um agendamento na agenda do Google e registra o compromisso no sistema. Use somente depois de consultar a disponibilidade e com o cliente de acordo.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        start_time: {
+          type: Type.STRING,
+          description:
+            "Início em ISO 8601 com fuso do Brasil, ex.: 2026-12-15T14:00:00-03:00.",
+        },
+        duration_minutes: {
+          type: Type.NUMBER,
+          description:
+            "Duração em minutos (15 a 240). Padrão: 60.",
+        },
+        title: {
+          type: Type.STRING,
+          description:
+            "Título curto do compromisso. Se omitido, usa 'Atendimento — nome do cliente'.",
+        },
+        notes: {
+          type: Type.STRING,
+          description:
+            "Observações úteis para a equipe (serviço desejado, preferências, etc.).",
+        },
+      },
+      required: ["start_time"],
     },
   },
 ];
@@ -367,6 +455,309 @@ async function notifyHuman(
   };
 }
 
+function parseBrazilDate(date: string): Date | null {
+  const parsed = new Date(`${date}T00:00:00${BRAZIL_OFFSET}`);
+
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  // Rejeita datas que o JavaScript "corrige" sozinho (ex.: 2026-02-31).
+  const roundTrip = new Intl.DateTimeFormat("en-CA", {
+    timeZone: DEFAULT_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(parsed);
+
+  return roundTrip === date ? parsed : null;
+}
+
+function formatTimeLabel(date: Date): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: DEFAULT_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+/** Aceita ISO com fuso; sem fuso, assume o horário de Brasília. */
+function normalizeAppointmentStart(value: string): Date | null {
+  const trimmed = value.trim();
+  const hasZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const parsed = new Date(
+    hasZone ? trimmed : `${trimmed}${BRAZIL_OFFSET}`
+  );
+
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+interface CalendarConfig {
+  refreshToken: string;
+  calendarId: string;
+}
+
+async function loadCalendarConfig(
+  context: ToolExecutionContext
+): Promise<CalendarConfig | null> {
+  const { data, error } = await context.supabase
+    .from("companies")
+    .select("google_refresh_token, google_calendar_id")
+    .eq("id", context.companyId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[Gemini Tool] loadCalendarConfig", error);
+    return null;
+  }
+
+  if (!data?.google_refresh_token) return null;
+
+  return {
+    refreshToken: data.google_refresh_token,
+    calendarId: data.google_calendar_id || DEFAULT_GOOGLE_CALENDAR_ID,
+  };
+}
+
+async function checkCalendarAvailability(
+  context: ToolExecutionContext,
+  args: unknown
+): Promise<ToolExecutionOutcome> {
+  const parsed = availabilitySchema.safeParse(args);
+  if (!parsed.success) {
+    return errorResult("Informe a data no formato YYYY-MM-DD.");
+  }
+
+  const config = await loadCalendarConfig(context);
+  if (!config) {
+    return errorResult(
+      "A agenda do Google não está conectada. Colete a preferência de data e horário, avise que a equipe confirmará e use handoff_to_human."
+    );
+  }
+
+  const dayStart = parseBrazilDate(parsed.data.date);
+  if (!dayStart) {
+    return errorResult("Data inválida. Use o formato YYYY-MM-DD.");
+  }
+
+  const now = Date.now();
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
+  if (dayEnd.getTime() <= now) {
+    return errorResult("Essa data já passou. Consulte uma data futura.");
+  }
+
+  if (dayStart.getTime() > now + 120 * 24 * 60 * 60 * 1000) {
+    return errorResult("A consulta é limitada aos próximos 120 dias.");
+  }
+
+  const duration = parsed.data.duration_minutes ?? 60;
+
+  const { data: settings } = await context.supabase
+    .from("ai_settings")
+    .select("business_hours")
+    .eq("company_id", context.companyId)
+    .maybeSingle();
+
+  try {
+    const accessToken = await refreshGoogleAccessToken(config.refreshToken);
+    const busy = await getGoogleCalendarBusyIntervals({
+      accessToken,
+      calendarId: config.calendarId,
+      timeMin: dayStart.toISOString(),
+      timeMax: dayEnd.toISOString(),
+    });
+
+    const busyRanges = busy
+      .map((interval) => ({
+        start: new Date(interval.start).getTime(),
+        end: new Date(interval.end).getTime(),
+      }))
+      .filter(
+        (range) => Number.isFinite(range.start) && Number.isFinite(range.end)
+      );
+
+    const availableSlots: string[] = [];
+
+    for (
+      let minutes = BUSINESS_START_HOUR * 60;
+      minutes + duration <= BUSINESS_END_HOUR * 60;
+      minutes += SLOT_STEP_MINUTES
+    ) {
+      const slotStart = new Date(dayStart.getTime() + minutes * 60 * 1000);
+
+      if (slotStart.getTime() <= now) continue;
+
+      const slotEnd = slotStart.getTime() + duration * 60 * 1000;
+      const overlaps = busyRanges.some(
+        (range) => slotStart.getTime() < range.end && slotEnd > range.start
+      );
+
+      if (!overlaps) {
+        availableSlots.push(formatTimeLabel(slotStart));
+      }
+
+      if (availableSlots.length >= 12) break;
+    }
+
+    return {
+      result: {
+        ok: true,
+        date: parsed.data.date,
+        time_zone: GOOGLE_CALENDAR_TIME_ZONE,
+        duration_minutes: duration,
+        business_hours: settings?.business_hours || null,
+        available_slots: availableSlots,
+        busy_intervals: busy.map((interval) => ({
+          start: interval.start,
+          end: interval.end,
+          local: `${formatTimeLabel(new Date(interval.start))}–${formatTimeLabel(new Date(interval.end))}`,
+        })),
+        note:
+          "available_slots usa 09:00–18:00 como janela padrão. Respeite o horário de atendimento informado pela empresa.",
+      },
+      pausedAgent: false,
+    };
+  } catch (error) {
+    console.error("[Gemini Tool] check_calendar_availability", error);
+    return errorResult(
+      "Não foi possível consultar a agenda agora. Avise o cliente que a equipe vai confirmar a disponibilidade e use handoff_to_human."
+    );
+  }
+}
+
+async function createAppointment(
+  context: ToolExecutionContext,
+  args: unknown
+): Promise<ToolExecutionOutcome> {
+  const parsed = appointmentSchema.safeParse(args);
+  if (!parsed.success) {
+    return errorResult(
+      "Dados do agendamento inválidos. Informe início (ISO 8601), duração e título opcional."
+    );
+  }
+
+  const start = normalizeAppointmentStart(parsed.data.start_time);
+  if (!start) {
+    return errorResult(
+      "Data/hora inválida. Use ISO 8601, ex.: 2026-12-15T14:00:00-03:00."
+    );
+  }
+
+  const duration = parsed.data.duration_minutes ?? 60;
+  const end = new Date(start.getTime() + duration * 60 * 1000);
+  const now = Date.now();
+
+  if (start.getTime() <= now) {
+    return errorResult("O agendamento precisa estar no futuro.");
+  }
+
+  if (start.getTime() > now + MAX_APPOINTMENT_DAYS * 24 * 60 * 60 * 1000) {
+    return errorResult(
+      `Agendamentos são permitidos apenas nos próximos ${MAX_APPOINTMENT_DAYS} dias.`
+    );
+  }
+
+  const config = await loadCalendarConfig(context);
+  if (!config) {
+    return errorResult(
+      "A agenda do Google não está conectada. Não confirme o horário; avise que a equipe confirmará e use handoff_to_human."
+    );
+  }
+
+  const { data: contact } = await context.supabase
+    .from("contacts")
+    .select("name, phone")
+    .eq("id", context.contactId)
+    .eq("company_id", context.companyId)
+    .maybeSingle();
+
+  try {
+    const accessToken = await refreshGoogleAccessToken(config.refreshToken);
+
+    const conflicts = await getGoogleCalendarBusyIntervals({
+      accessToken,
+      calendarId: config.calendarId,
+      timeMin: start.toISOString(),
+      timeMax: end.toISOString(),
+    });
+
+    if (conflicts.length > 0) {
+      return errorResult(
+        "Esse horário não está mais disponível. Consulte a agenda e ofereça outro horário ao cliente."
+      );
+    }
+
+    const title =
+      parsed.data.title ||
+      `Atendimento — ${contact?.name || contact?.phone || "cliente"}`;
+
+    const event = await createGoogleCalendarEvent({
+      accessToken,
+      calendarId: config.calendarId,
+      title,
+      description: parsed.data.notes ?? null,
+      startTime: start.toISOString(),
+      endTime: end.toISOString(),
+    });
+
+    const { data: appointment, error } = await context.supabase
+      .from("appointments")
+      .insert({
+        company_id: context.companyId,
+        contact_id: context.contactId,
+        google_event_id: event.id,
+        title,
+        description: parsed.data.notes ?? null,
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        status: "confirmed",
+        created_by: "ai",
+      })
+      .select("id")
+      .single();
+
+    if (error) {
+      console.error("[Gemini Tool] create_appointment insert", error);
+
+      try {
+        await deleteGoogleCalendarEvent({
+          accessToken,
+          calendarId: config.calendarId,
+          eventId: event.id,
+        });
+      } catch (cleanupError) {
+        console.error(
+          "[Gemini Tool] create_appointment cleanup",
+          cleanupError
+        );
+      }
+
+      return errorResult(
+        "O evento foi criado no Google, mas não foi possível registrar no sistema. A equipe vai verificar."
+      );
+    }
+
+    return {
+      result: {
+        ok: true,
+        appointment_id: appointment?.id ?? null,
+        google_event_id: event.id,
+        title,
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        local_start: formatTimeLabel(start),
+        local_end: formatTimeLabel(end),
+        time_zone: GOOGLE_CALENDAR_TIME_ZONE,
+      },
+      pausedAgent: false,
+    };
+  } catch (error) {
+    console.error("[Gemini Tool] create_appointment", error);
+    return errorResult(
+      "Não foi possível confirmar o agendamento agora. Avise o cliente que a equipe vai confirmar e use handoff_to_human."
+    );
+  }
+}
+
 const TOOL_HANDLERS: Record<
   string,
   (context: ToolExecutionContext, args: unknown) => Promise<ToolExecutionOutcome>
@@ -375,6 +766,8 @@ const TOOL_HANDLERS: Record<
   update_lead_stage: updateLeadStage,
   handoff_to_human: handoffToHuman,
   notify_human: notifyHuman,
+  check_calendar_availability: checkCalendarAvailability,
+  create_appointment: createAppointment,
 };
 
 /**

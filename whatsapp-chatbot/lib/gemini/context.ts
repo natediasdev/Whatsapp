@@ -23,6 +23,8 @@ export interface AgentCompany {
   name: string;
   evolution_instance_name: string | null;
   evolution_instance_token: string | null;
+  google_refresh_token: string | null;
+  google_calendar_id: string | null;
 }
 
 export interface AgentContact {
@@ -109,7 +111,9 @@ export async function loadConversationContext(
       .maybeSingle(),
     supabase
       .from("companies")
-      .select("id, name, evolution_instance_name, evolution_instance_token")
+      .select(
+        "id, name, evolution_instance_name, evolution_instance_token, google_refresh_token, google_calendar_id"
+      )
       .eq("id", conversation.company_id)
       .maybeSingle(),
     supabase

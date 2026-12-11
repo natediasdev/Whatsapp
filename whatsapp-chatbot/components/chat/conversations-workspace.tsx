@@ -18,6 +18,10 @@ import type {
 
 interface ConversationsWorkspaceProps {
   initialConversations: ConversationWithRelations[];
+  /** Conversa já selecionada (atalho vindo do CRM via `?contact=`). */
+  initialSelectedId?: string | null;
+  /** Mensagens da conversa inicial, carregadas no servidor. */
+  initialMessages?: Message[];
 }
 
 const FALLBACK_REFRESH_MS = 15000;
@@ -44,17 +48,23 @@ function hydrateConversation(row: unknown): ConversationWithRelations {
 
 export function ConversationsWorkspace({
   initialConversations,
+  initialSelectedId = null,
+  initialMessages = [],
 }: ConversationsWorkspaceProps) {
   const [conversations, setConversations] =
     useState<ConversationWithRelations[]>(initialConversations);
-  // A tela abre na lista; só seleciona uma conversa quando o operador clica.
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  // Sem atalho, a tela abre na lista; com `?contact=`, já abre a conversa.
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialSelectedId
+  );
+  const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const messagesRequestRef = useRef(0);
 
   // Mobile state: lista vs chat vs perfil
-  const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [mobileShowChat, setMobileShowChat] = useState(
+    Boolean(initialSelectedId)
+  );
   const [showProfileDrawer, setShowProfileDrawer] = useState(false);
 
   const selectedConversation = useMemo(
@@ -225,6 +235,11 @@ export function ConversationsWorkspace({
   }
 
   function handleCloseConversation() {
+    // Remove o atalho `?contact=` da URL sem recarregar a página.
+    if (typeof window !== "undefined" && window.location.search) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+
     messagesRequestRef.current += 1;
     setSelectedId(null);
     setMobileShowChat(false);

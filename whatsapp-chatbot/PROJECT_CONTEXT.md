@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT.md — AI WORKFORK OS
 
-> Documento de referência técnica e de produto para continuidade imediata por engenheiros e agentes de IA.
+> Documento de referência técnica e de produto para continuidade imediata por engenheiros e agentes de IA. O histórico cronológico de decisões e entregas fica em [`docs/DEVELOPMENT_LOG.md`](./docs/DEVELOPMENT_LOG.md).
 
 ---
 
@@ -70,10 +70,14 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
    - `next.config.ts` usa `experimental.turbopackPluginRuntimeStrategy: "forceWorkerThreads"` e `app/layout.tsx` usa fontes do sistema para builds offline confiáveis.
 5. **Convenção de Middleware no Next.js 16.5:**
    - Proteção de rotas implementada em `proxy.ts` (substituindo o antigo `middleware.ts`).
+6. **Google Calendar server-side (Fase 4):**
+   - OAuth 2.0 sem SDK novo: `fetch` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `state` CSRF em cookie `httpOnly`.
+   - Apenas o `google_refresh_token` fica em `companies`; o access token é renovado sob demanda e nunca é persistido.
+   - A IA só confirma agendamentos quando a empresa tem agenda conectada; sem conexão, coleta preferências e usa `handoff_to_human`.
 
 ---
 
-## 6. Estado Atual do Sistema (Fases 1, 1.25 e 2 Concluídas)
+## 6. Estado Atual do Sistema (Fases 1 a 4 Concluídas)
 
 ### Funcionalidades Atuais
 - **Autenticação:** Login via Supabase Auth (`/auth/login`) e proteção de `/dashboard/*` via `proxy.ts`.
@@ -102,6 +106,14 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Cards com contato, telefone, tags, valor estimado e tempo no estágio.
   - Movimentação via `updateLeadStageAction`, com atualização otimista e registro em `audit_events` (`stage_changed`, `actor_type = "human"`).
   - Atualização automática a cada 20s e ao recuperar foco (cobre mudanças feitas pela IA via tool).
+  - Atalho **"Conversa"** em cada card abre o contato no Inbox (`/dashboard/conversations?contact=<id>`).
+- **Agenda (`/dashboard/agenda`):**
+  - Conexão/desconexão do Google Calendar via OAuth (`/api/google/oauth/start` e `/callback`).
+  - Lista de compromissos futuros da tabela `appointments`, agrupados por dia (fuso `America/Sao_Paulo`), com contato, horário e origem (`IA`/humano).
+  - Status visual da conexão e mensagens de erro amigáveis para credenciais ausentes ou autorização negada.
+- **Conexão WhatsApp (`/dashboard/whatsapp`):**
+  - Estado da instância Evolution, geração/exibição do QR Code e polling até a conexão abrir.
+  - Atualiza `companies.whatsapp_connected` e o indicador da sidebar; permite desconectar (logout da instância).
 - **Visão Operacional (`/dashboard`):**
   - 8 cards de métricas conectados à view `conversation_analytics_summary` (total, IA, humano, urgentes, aguardando resposta, aguardando cliente, handoffs e tempo médio de resposta).
   - **Fila de atenção:** top 5 conversas urgentes ou aguardando resposta, com link para o inbox.
@@ -114,7 +126,7 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Trava dupla de `agent_enabled`: antes de gerar e antes de enviar.
   - Resposta enviada pela Evolution API e persistida em `messages` com `sender_type = "ai"` e `external_message_id`.
   - Respostas obsoletas são descartadas quando uma mensagem mais nova do cliente chegou durante a geração.
-- **Tools:** `save_long_term_memory`, `update_lead_stage`, `handoff_to_human` e `notify_human`.
+- **Tools:** `save_long_term_memory`, `update_lead_stage`, `handoff_to_human`, `notify_human`, `check_calendar_availability` e `create_appointment` (as duas últimas só quando o Google Calendar está conectado).
 - **Idempotência:** o webhook ignora mensagens já persistidas por `external_message_id`, evitando duplicação do eco `fromMe` de envios do painel e da IA.
 - **Proteção contra histórico:** mensagens com `messageTimestamp` mais antigo que `EVOLUTION_MAX_MESSAGE_AGE_SECONDS` (padrão 300s) são ignoradas antes de qualquer processamento, evitando respostas da IA a conversas antigas após reconexão do WhatsApp.
 
@@ -125,9 +137,8 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 - **Skeletons:** `components/ui/skeleton.tsx`, loading da rota do Inbox e histórico de mensagens.
 - **Fallback de atualização:** além do Realtime, a lista e o chat se atualizam ao recuperar foco e a cada 15s.
 
-### Placeholders Existentes
-- `app/dashboard/whatsapp/page.tsx` (reservado para painel de QR Code)
-- Link `/dashboard/agenda` na sidebar (rota da Fase 4)
+### Rotas Secundárias
+- Nenhum placeholder. `/dashboard/crm`, `/dashboard/agenda` e `/dashboard/whatsapp` estão implementadas.
 
 ---
 
@@ -141,6 +152,12 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
    - Cria evento `notify_human_urgent` em `audit_events`.
    - Destaca a conversa no topo da caixa de entrada (`ORDER BY is_urgent DESC, last_message_at DESC`).
    - Se `ai_settings.auto_pause_on_urgent = true`, define `agent_enabled = false`.
+5. Agendamentos (Fase 4):
+   - `create_appointment` só confirma quando a empresa tem `google_refresh_token` e `google_calendar_id`.
+   - Antes de criar, a IA consulta `freeBusy` e recusa horários ocupados.
+   - O evento é criado no Google Calendar e registrado em `appointments` com `created_by = "ai"`.
+   - Sem agenda conectada, a IA coleta preferências e usa `handoff_to_human`; nunca confirma horário.
+6. O atalho do card do CRM abre a conversa mais recente do contato no Inbox; não cria conversa nem altera o lead.
 
 ---
 
@@ -165,7 +182,9 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
   - Cards com contato, valor estimado e tempo no estágio; totais em aberto e fechado.
   - `updateLeadStageAction` com RLS, atualização otimista e auditoria `stage_changed`.
   - Atualização periódica para refletir movimentações feitas pela IA.
-- **Fase 4 — Agenda (Google Calendar) & Polimento:**
-  - OAuth Google Calendar + tela `/dashboard/agenda`.
-  - Tools de agenda no Gemini (`check_calendar_availability`, `create_appointment`).
-  - Conexão WhatsApp via QR Code em `/dashboard/whatsapp`.
+- **Fase 4 — Agenda (Google Calendar) & WhatsApp:** ✅ Concluída
+  - OAuth Google Calendar (`/api/google/oauth/start` + `/callback`) com refresh token em `companies`.
+  - Tela `/dashboard/agenda` com status, conectar/desconectar e compromissos futuros.
+  - Tools `check_calendar_availability` e `create_appointment` no Gemini.
+  - Painel `/dashboard/whatsapp` com QR Code, estado da instância e polling até conectar.
+  - Atalho do card do CRM para abrir a conversa no Inbox.

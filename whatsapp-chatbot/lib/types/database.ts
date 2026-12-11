@@ -137,6 +137,11 @@ export interface Appointment {
   created_at: string;
 }
 
+/** Agendamento enriquecido com o contato para a tela de Agenda */
+export interface AppointmentWithContact extends Appointment {
+  contact: Pick<Contact, "id" | "name" | "phone"> | null;
+}
+
 export interface AuditEvent {
   id: string;
   company_id: string;

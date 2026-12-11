@@ -1,6 +1,6 @@
 # Documentação Técnica — AI WORKFORK OS
 
-Documentação técnica completa para onboarding imediato de desenvolvedores e agentes de engenharia, cobrindo arquitetura, banco de dados, fluxos operacionais, dependências, ambiente e roadmap do **AI WORKFORK OS** (`whatsapp-chatbot`).
+Documentação técnica completa para onboarding imediato de desenvolvedores e agentes de engenharia, cobrindo arquitetura, banco de dados, fluxos operacionais, dependências, ambiente e roadmap do **AI WORKFORK OS** (`whatsapp-chatbot`). O histórico de decisões e o estado de cada sessão ficam em [`docs/DEVELOPMENT_LOG.md`](./DEVELOPMENT_LOG.md).
 
 ---
 
@@ -28,14 +28,15 @@ flowchart TB
     subgraph External["Integrações Externas"]
         EVO["Evolution API"]
         GEM["Google Gemini (@google/genai)"]
-        GCAL["Google Calendar API (Fase 4)"]
+        GCAL["Google Calendar API"]
     end
 
     subgraph NextApp["Next.js 16.5 App Router (Monólito Modular)"]
         PROXY["proxy.ts\n(Auth Guard /dashboard/*)"]
         WH["POST /api/webhooks/evolution"]
         SEND["POST /api/messages/send"]
-        ACTIONS["Server Actions\n(toggleAiControl, resolveUrgency, updateProfile)"]
+        OAUTH["/api/google/oauth/start\n/api/google/oauth/callback"]
+        ACTIONS["Server Actions\n(toggleAiControl, resolveUrgency, updateProfile,\nupdateLeadStage, disconnectGoogle)"]
         AGENT["lib/gemini/agent.ts\n(Fase 2: Orquestrador + Tools)"]
         UI["Dashboard UI\n(React 19 + Shadcn UI + Dark Mode)"]
     end
@@ -52,7 +53,9 @@ flowchart TB
     WH -.->|"Se agent_enabled = true (Fase 2)"| AGENT
     AGENT <-->|"Contexto + Tools"| PG
     AGENT <-->|"Function Calling"| GEM
-    AGENT <-->|"Agenda (Fase 4)"| GCAL
+    AGENT <-->|"Agenda / freeBusy"| GCAL
+    OAUTH <-->|"OAuth 2.0 + refresh token"| GCAL
+    OAUTH -->|"google_refresh_token"| PG
     AGENT -.->|"Envia resposta se agent_enabled = true"| EVO
 
     UI <-->|"SSR / Auth"| PROXY
@@ -80,7 +83,10 @@ whatsapp-chatbot/
 │   │   └── login/page.tsx                # Tela de login (Supabase Auth)
 │   ├── api/
 │   │   ├── webhooks/evolution/route.ts   # Webhook de entrada da Evolution API
-│   │   └── messages/send/route.ts        # Envio manual de mensagens pelo atendente
+│   │   ├── messages/send/route.ts        # Envio manual de mensagens pelo atendente
+│   │   └── google/oauth/
+│   │       ├── start/route.ts            # Inicia OAuth do Google Calendar (state CSRF)
+│   │       └── callback/route.ts         # Troca código por refresh token e salva na empresa
 │   └── dashboard/
 │       ├── layout.tsx                    # Shell autenticado (Sidebar + Mobile Nav)
 │       ├── page.tsx                      # Visão operacional (view conversation_analytics_summary)
@@ -93,13 +99,22 @@ whatsapp-chatbot/
 │       │   ├── page.tsx                  # Kanban de leads (Server Component)
 │       │   ├── loading.tsx               # Skeleton do Kanban
 │       │   └── actions.ts                # updateLeadStageAction (drag-and-drop)
-│       └── whatsapp/page.tsx             # Placeholder painel QR Code (/dashboard/whatsapp)
+│       ├── agenda/
+│       │   ├── page.tsx                  # Agenda + conexão Google Calendar
+│       │   └── actions.ts                # disconnectGoogleCalendarAction
+│       └── whatsapp/
+│           ├── page.tsx                  # Painel de conexão / QR Code
+│           └── actions.ts                # Estado, QR e logout da instância Evolution
 ├── components/
 │   ├── ui/                               # Primitivos Shadcn UI + client-time.tsx + skeleton.tsx
 │   ├── layout/
 │   │   └── app-sidebar.tsx               # Navegação desktop + bottom bar mobile + toggle global da IA
 │   ├── crm/
 │   │   └── crm-board.tsx                 # Kanban client-side (drag-and-drop + seletor mobile)
+│   ├── agenda/
+│   │   └── agenda-list.tsx               # Compromissos agrupados por dia (fuso de Brasília)
+│   ├── whatsapp/
+│   │   └── whatsapp-connection-panel.tsx # QR Code, polling de estado e logout
 │   └── chat/
 │       ├── conversations-workspace.tsx   # Orquestrador cliente + Realtime + fallback periódico
 │       ├── conversation-list.tsx         # Coluna esquerda (busca, filtros, badges)
@@ -108,7 +123,9 @@ whatsapp-chatbot/
 │       ├── chat-composer.tsx             # Envio manual + "Sugerir com IA"
 │       └── customer-profile-sidebar.tsx  # Coluna direita (perfil, CRM, memória, analytics)
 ├── lib/
-│   ├── evolution/client.ts               # Cliente HTTP para Evolution API (/message/sendText)
+│   ├── evolution/client.ts               # Cliente HTTP da Evolution API (envio, estado, QR, logout)
+│   ├── google/
+│   │   └── calendar.ts                   # OAuth/token, freeBusy e criação/remoção de eventos
 │   ├── gemini/
 │   │   ├── agent.ts                      # Orquestrador (tools, trava dupla, envio)
 │   │   ├── context.ts                    # Carga compartilhada de contexto + buildContents
@@ -131,7 +148,10 @@ whatsapp-chatbot/
 ├── next.config.ts                        # Configuração Turbopack (forceWorkerThreads)
 ├── components.json                       # Configuração Shadcn UI
 ├── .env.example                          # Modelo de variáveis de ambiente
-└── PROJECT_CONTEXT.md                    # Resumo executivo de contexto do produto
+├── PROJECT_CONTEXT.md                    # Resumo executivo de contexto do produto
+└── docs/
+    ├── TECHNICAL_DOCUMENTATION.md        # Este documento
+    └── DEVELOPMENT_LOG.md                # Diário de decisões, entregas e pendências
 ```
 
 ---
@@ -149,12 +169,13 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 | **`messages`** | Histórico de mensagens | `id`, `company_id`, `conversation_id`, `sender_type` (`contact` \| `ai` \| `human` \| `system`), `sender_user_id`, `content`, `media_url`, `external_message_id`, `response_time_seconds` |
 | **`leads`** | Card do cliente no CRM Kanban | `id`, `company_id`, `contact_id`, `stage` (`novo_lead` \| `qualificado` \| `proposta` \| `fechado` \| `perdido`), `estimated_value`, `position` — `UNIQUE(company_id, contact_id)` |
 | **`ai_settings`** | Configuração da colaboradora digital | `id`, `company_id` (`UNIQUE`), `company_display_name`, `company_description`, `tone_of_voice`, `services_catalog`, `business_hours`, `system_instructions`, `auto_pause_on_urgent`, `is_enabled` (kill switch global, default `false`) |
-| **`appointments`** | Compromissos (Google Calendar) | `id`, `company_id`, `contact_id`, `google_event_id`, `title`, `start_time`, `end_time`, `status`, `created_by` (`ai` \| `human`) |
-| **`audit_events`** | Trilha de auditoria (handoffs & urgência) | `id`, `company_id`, `conversation_id`, `actor_type`, `actor_user_id`, `event_type` (`handoff_to_human` \| `handoff_to_ai` \| `notify_human_urgent` \| `urgency_resolved` \| `stage_changed`), `reason`, `metadata` |
+| **`appointments`** | Compromissos (Google Calendar) | `id`, `company_id`, `contact_id`, `google_event_id`, `title`, `start_time`, `end_time`, `status`, `created_by` (`ai` \| `human`) || **`audit_events`** | Trilha de auditoria (handoffs & urgência) | `id`, `company_id`, `conversation_id`, `actor_type`, `actor_user_id`, `event_type` (`handoff_to_human` \| `handoff_to_ai` \| `notify_human_urgent` \| `urgency_resolved` \| `stage_changed`), `reason`, `metadata` |
 
 ### Trigger e View Automáticos
 - **Trigger `trg_update_conversation_on_message`:** Executado após cada `INSERT` em `messages`. Atualiza `last_message_preview`, `last_message_at`, `waiting_state`, `unread_count`, contadores de mensagens e `avg_response_time_seconds`.
 - **View `conversation_analytics_summary`:** Agrega por `company_id` o total de conversas, ativas, por IA, por humano, urgentes, aguardando resposta/cliente, média global de resposta e total de handoffs.
+
+> **Google Calendar (Fase 4):** apenas o `refresh_token` é persistido em `companies.google_refresh_token`. O access token é renovado sob demanda em `lib/google/calendar.ts` e nunca vai para o banco nem para o cliente.
 
 ---
 
@@ -189,10 +210,24 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 - A UI aplica atualização otimista e reverte em caso de erro.
 - Sem Realtime dedicado em `leads`: o board atualiza ao recuperar foco e a cada 20 segundos, refletindo também mudanças feitas pela tool `update_lead_stage` da IA.
 - Totais exibidos: quantidade de leads, valor em aberto (novo/qualificado/proposta) e valor fechado.
+- Cada card tem o atalho **"Conversa"**, que abre `/dashboard/conversations?contact=<contact_id>`. O Inbox seleciona a conversa mais recente do contato e carrega as mensagens no servidor.
+
+### 5.5. Agenda (`/dashboard/agenda`)
+- OAuth: o botão **Conectar Google Calendar** abre `/api/google/oauth/start`, que gera um `state` em cookie `httpOnly` e redireciona ao consentimento do Google.
+- O callback (`/api/google/oauth/callback`) valida o `state`, troca o código por tokens e grava `google_refresh_token` + `google_calendar_id` (`primary`) em `companies`.
+- A tela lista `appointments` futuros (até 100) com contato, agrupados por dia no fuso `America/Sao_Paulo`, e mostra o status da conexão.
+- **Desconectar** limpa os tokens da empresa; eventos já criados permanecem na agenda do Google.
+- Se as credenciais não estiverem configuradas, a tela mostra aviso e as tools de agenda retornam erro amigável.
+
+### 5.6. Conexão WhatsApp (`/dashboard/whatsapp`)
+- A página consulta o estado da instância (`GET /instance/connectionState/{instance}`) e exibe Conectado/Desconectado.
+- **Gerar QR Code** chama `GET /instance/connect/{instance}` e mostra o `base64` em um painel branco.
+- Enquanto o QR está visível, o cliente faz polling de 6s; quando o estado vira `open`, o QR é removido, `companies.whatsapp_connected` é atualizado e a sidebar reflete a conexão.
+- **Desconectar** executa `DELETE /instance/logout/{instance}` e marca `whatsapp_connected = false`.
 
 ---
 
-## 6. Fluxos da IA (Fase 2 Implementada)
+## 6. Fluxos da IA (Fases 2 e 4)
 
 ```mermaid
 sequenceDiagram
@@ -234,7 +269,9 @@ sequenceDiagram
   3. Destaca a conversa no topo da lista no Inbox.
   4. Se `ai_settings.auto_pause_on_urgent = true`, define `agent_enabled = false`.
 - O modelo padrão é `gemini-3.5-flash-lite` (configurável por `GEMINI_MODEL`), com retry curto para erros 429/5xx.
-- *(Fase 4)* `check_calendar_availability(date)` e `create_appointment(...)`.
+- `check_calendar_availability(date, duration_minutes?)`: consulta `freeBusy` no Google e devolve horários livres (janela padrão 09:00–18:00) e intervalos ocupados.
+- `create_appointment(start_time, duration_minutes?, title?, notes?)`: valida futuro/limite de 180 dias, reconsulta conflitos, cria o evento no Google e registra em `appointments` (`created_by = "ai"`).
+  - Sem `google_refresh_token`/`google_calendar_id` ou em falha do Google, a tool devolve erro e orienta o modelo a coletar preferências e usar `handoff_to_human` — nunca confirmar horário.
 
 ### Rascunho Assistido (Fase 2.5)
 - `lib/gemini/context.ts` carrega empresa, contato, `ai_settings`, lead e últimas 20 mensagens (compartilhado entre agente e rascunho).
@@ -276,6 +313,9 @@ sequenceDiagram
 | `GEMINI_API_KEY` | Sim | Chave da API do Google Gemini (`@google/genai`) |
 | `GEMINI_MODEL` | Não | Modelo Gemini (padrão: `gemini-3.5-flash-lite`) |
 | `EVOLUTION_MAX_MESSAGE_AGE_SECONDS` | Não | Idade máxima (segundos) de mensagem aceita pelo webhook; padrão `300`. Evita responder histórico antigo ao reconectar |
+| `GOOGLE_CLIENT_ID` | Fase 4 | Client ID OAuth do Google Cloud Console |
+| `GOOGLE_CLIENT_SECRET` | Fase 4 | Client Secret OAuth do Google Cloud Console |
+| `GOOGLE_REDIRECT_URI` | Não | URL de callback autorizada; sem ela, usa `<origin>/api/google/oauth/callback` |
 
 ---
 
@@ -287,7 +327,7 @@ sequenceDiagram
 - **Fase 2 — Colaboradora Digital (Gemini + Tools):** ✅ Concluída (Tela `/dashboard/agent`, `lib/gemini/agent.ts`, trava dupla `agent_enabled`, `save_long_term_memory`, `update_lead_stage`, `handoff_to_human`, **`notify_human`**).
 - **Fase 2.5 — IA Assistiva & Controle do Inbox:** ✅ Concluída (rascunho sob demanda sem envio, fechar conversa visualmente, toggle global da IA na sidebar, skeletons e fallback de atualização do Inbox, corte de mensagens antigas no webhook).
 - **Fase 3 — CRM Kanban:** ✅ Concluída (`/dashboard/crm` com 5 estágios, drag-and-drop nativo, seletor mobile, totais e auditoria `stage_changed`).
-- **Fase 4 — Agenda (Google Calendar) & Polimento:** OAuth Google Calendar, `/dashboard/agenda`, tools de agendamento e painel QR Code em `/dashboard/whatsapp`.
+- **Fase 4 — Agenda (Google Calendar) & WhatsApp:** ✅ Concluída (OAuth server-side, `/dashboard/agenda`, tools `check_calendar_availability`/`create_appointment`, painel de QR em `/dashboard/whatsapp` e atalho CRM → Inbox).
 
 ---
 
@@ -305,3 +345,14 @@ cp .env.example .env.local
 # 6. supabase/seed.sql
 npm run dev
 ```
+
+### Google Calendar (Fase 4)
+
+1. No Google Cloud Console, crie um OAuth Client do tipo **Web application**.
+2. Habilite a **Google Calendar API**.
+3. Adicione como URI de redirecionamento autorizado:
+   - `http://localhost:3000/api/google/oauth/callback`
+   - `https://<seu-dominio>/api/google/oauth/callback`
+4. Preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` (e `GOOGLE_REDIRECT_URI` se quiser fixar a URL).
+5. Abra `/dashboard/agenda` e clique em **Conectar Google Calendar**.
+6. Se o app OAuth estiver em modo *Testing*, adicione os e-mails de teste e lembre que o refresh token expira em ~7 dias.

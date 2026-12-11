@@ -11,6 +11,7 @@ import {
   getGeminiModel,
 } from "@/lib/gemini/generation";
 import { buildSystemPrompt } from "@/lib/gemini/prompt";
+import { isGoogleCalendarConfigured } from "@/lib/google/calendar";
 
 const DRAFT_MAX_LENGTH = 2000;
 const DRAFT_MAX_OUTPUT_TOKENS = 512;
@@ -94,12 +95,15 @@ export async function generateDraftReply({
       long_term_memory: contact.long_term_memory ?? "",
     },
     lead,
+    calendarConnected:
+      Boolean(company.google_refresh_token && company.google_calendar_id) &&
+      isGoogleCalendarConfigured(),
   });
 
   const systemInstruction = `${basePrompt}
 
 ## Modo rascunho
-Você está escrevendo um rascunho que um atendente humano vai revisar antes de enviar. Escreva apenas a mensagem final para o cliente, pronta para envio, sem comentários, sem aspas e sem explicar o que fez.`;
+Você está escrevendo um rascunho que um atendente humano vai revisar antes de enviar. Escreva apenas a mensagem final para o cliente, pronta para envio, sem comentários, sem aspas e sem explicar o que fez. Neste modo você não executa ferramentas: não confirme horários nem diga que agendou; se o cliente pedir agendamento, diga que a equipe vai confirmar a disponibilidade.`;
 
   const config: GenerateContentConfig = {
     systemInstruction,

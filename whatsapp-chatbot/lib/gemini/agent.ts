@@ -18,6 +18,7 @@ import {
   getGeminiModel,
 } from "@/lib/gemini/generation";
 import { buildSystemPrompt } from "@/lib/gemini/prompt";
+import { isGoogleCalendarConfigured } from "@/lib/google/calendar";
 import {
   executeToolCall,
   GEMINI_TOOL_DECLARATIONS,
@@ -157,6 +158,9 @@ export async function runGeminiAgent({
       long_term_memory: contact.long_term_memory ?? "",
     },
     lead,
+    calendarConnected:
+      Boolean(company.google_refresh_token && company.google_calendar_id) &&
+      isGoogleCalendarConfigured(),
   });
 
   const config: GenerateContentConfig = {

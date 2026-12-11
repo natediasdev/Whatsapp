@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GripVertical, Loader2, TrendingUp, Users, Wallet } from "lucide-react";
+import Link from "next/link";
+import {
+  GripVertical,
+  Loader2,
+  MessageSquare,
+  TrendingUp,
+  Users,
+  Wallet,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { RelativeTime } from "@/components/ui/client-time";
 import { cn } from "@/lib/utils";
@@ -414,24 +422,40 @@ export function CrmBoard({ initialLeads }: CrmBoardProps) {
                               <RelativeTime date={lead.updated_at} /> no estágio
                             </span>
 
-                            <select
-                              value={lead.stage}
-                              onChange={(event) =>
-                                void moveLead(
-                                  lead.id,
-                                  event.target.value as LeadStage
-                                )
-                              }
-                              disabled={pendingId === lead.id}
-                              aria-label={`Mover ${displayName} para outro estágio`}
-                              className="max-w-[9.5rem] rounded-md border border-input bg-background px-1.5 py-1 text-[10px] text-foreground md:hidden"
-                            >
-                              {STAGES.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                  {LEAD_STAGE_LABELS[option.id]}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={lead.stage}
+                                onChange={(event) =>
+                                  void moveLead(
+                                    lead.id,
+                                    event.target.value as LeadStage
+                                  )
+                                }
+                                disabled={pendingId === lead.id}
+                                aria-label={`Mover ${displayName} para outro estágio`}
+                                className="max-w-[8.5rem] rounded-md border border-input bg-background px-1.5 py-1 text-[10px] text-foreground md:hidden"
+                              >
+                                {STAGES.map((option) => (
+                                  <option key={option.id} value={option.id}>
+                                    {LEAD_STAGE_LABELS[option.id]}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <Link
+                                href={`/dashboard/conversations?contact=${lead.contact_id}`}
+                                draggable={false}
+                                onClick={(event) => event.stopPropagation()}
+                                title="Abrir conversa no Inbox"
+                                aria-label={`Abrir conversa de ${displayName} no Inbox`}
+                                className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-1 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              >
+                                <MessageSquare className="h-3 w-3" />
+                                <span className="hidden sm:inline">
+                                  Conversa
+                                </span>
+                              </Link>
+                            </div>
                           </div>
                         </article>
                       );
