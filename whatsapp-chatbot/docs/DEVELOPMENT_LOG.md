@@ -135,6 +135,15 @@ npm run build
   relacionamento respondeu `[]`).
 - `companies.google_calendar_id` já vinha como `primary`; a conexão é
   considerada ativa somente quando existe `google_refresh_token`.
+- Deploy no `main` verificado em produção: `/api/google/oauth/start`,
+  `/dashboard/agenda`, `/dashboard/whatsapp` e `/dashboard/crm` respondem
+  `307` para `/auth/login` quando não há sessão (rotas existem e compilam).
+- Evolution API estava hibernando no momento do teste (timeout de 25s); por
+  isso o painel usa timeout curto (8s), verificação sob demanda e polling só
+  enquanto o QR está visível.
+- `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` ainda não estavam presentes no
+  `.env.local` de desenvolvimento no momento da entrega; a tela mostra o aviso
+  de configuração até serem definidos.
 
 ### Sem migration
 
