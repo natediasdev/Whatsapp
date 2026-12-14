@@ -51,7 +51,7 @@ export default async function DashboardLayout({
         aiEnabled={aiSettings?.is_enabled === true}
         urgentCount={urgentCount ?? 0}
       />
-      <main className="flex-1 flex flex-col min-w-0 overflow-hidden pb-14 md:pb-0">
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
         {children}
       </main>
     </div>

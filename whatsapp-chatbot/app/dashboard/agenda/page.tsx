@@ -401,7 +401,8 @@ export default async function AgendaPage({
               <select
                 name="calendarId"
                 defaultValue={company?.google_calendar_id ?? "primary"}
-                className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-sm outline-none transition-colors focus:border-primary/60"
+                aria-label="Calendário usado pela IA"
+                className="h-9 min-w-0 flex-1 cursor-pointer rounded-md border border-border bg-background px-3 text-sm outline-none transition-colors focus:border-primary/60"
               >
                 {calendars.map((calendar) => (
                   <option key={calendar.id} value={calendar.id}>

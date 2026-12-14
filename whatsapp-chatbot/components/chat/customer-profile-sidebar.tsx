@@ -42,7 +42,10 @@ export function CustomerProfileSidebar({
   const [savedFeedback, setSavedFeedback] = useState(false);
   const [isPending, startTransition] = useTransition();
 
+  // Sincroniza o formulário quando o contato/lead selecionado muda. É uma
+  // sincronização intencional com dados vindos do servidor (polling/Realtime).
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setName(contact.name ?? "");
     setNotes(contact.notes ?? "");
     setTags(contact.tags ?? []);
@@ -108,6 +111,7 @@ export function CustomerProfileSidebar({
           <button
             type="button"
             onClick={onCloseMobile}
+            aria-label="Fechar perfil do cliente"
             className="lg:hidden rounded-md p-1 text-muted-foreground hover:bg-accent"
           >
             <X className="h-4 w-4" />
@@ -126,6 +130,7 @@ export function CustomerProfileSidebar({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Nome do cliente"
+              aria-label="Nome do cliente"
               className="h-8 text-sm font-semibold"
             />
             <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -143,7 +148,8 @@ export function CustomerProfileSidebar({
           <select
             value={stage}
             onChange={(e) => handleStageChange(e.target.value as LeadStage)}
-            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            aria-label="Estágio do funil no CRM"
+            className="h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
           >
             {stages.map((s) => (
               <option key={s} value={s}>
@@ -179,6 +185,7 @@ export function CustomerProfileSidebar({
               onChange={(e) => setNewTag(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
               placeholder="Nova tag..."
+              aria-label="Nova tag"
               className="h-8 text-xs"
             />
             <Button
@@ -202,6 +209,7 @@ export function CustomerProfileSidebar({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Anotações da equipe sobre o atendimento..."
+            aria-label="Observações internas do cliente"
             className="min-h-[84px] text-xs"
           />
           <Button

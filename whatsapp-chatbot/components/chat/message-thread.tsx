@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Bot, User } from "lucide-react";
+import { Bot, MessageSquare, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ClockTime } from "@/components/ui/client-time";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,10 +14,20 @@ interface MessageThreadProps {
 
 export function MessageThread({ messages, loading }: MessageThreadProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const initialScrollRef = useRef(true);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+    if (loading) {
+      initialScrollRef.current = true;
+      return;
+    }
+
+    // Primeiro carregamento é instantâneo; mensagens novas descem suave.
+    bottomRef.current?.scrollIntoView({
+      behavior: initialScrollRef.current ? "auto" : "smooth",
+    });
+    initialScrollRef.current = false;
+  }, [messages.length, loading]);
 
   if (loading) {
     return (
@@ -40,8 +50,14 @@ export function MessageThread({ messages, loading }: MessageThreadProps) {
 
   if (messages.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
-        Nenhuma mensagem nesta conversa ainda.
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-background/40 p-6 text-center text-muted-foreground">
+        <MessageSquare className="h-7 w-7 opacity-40" />
+        <p className="text-xs font-medium text-foreground">
+          Nenhuma mensagem nesta conversa ainda
+        </p>
+        <p className="max-w-xs text-[11px]">
+          As mensagens enviadas e recebidas pelo WhatsApp aparecerão aqui.
+        </p>
       </div>
     );
   }

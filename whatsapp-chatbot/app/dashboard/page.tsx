@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   Bot,
+  CheckCircle2,
   Clock,
   Hand,
   Handshake,
@@ -11,7 +12,6 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/client-time";
 import type { ConversationAnalyticsSummary } from "@/lib/types/database";
 
@@ -127,11 +127,14 @@ export default async function DashboardPage() {
             Visão Operacional
           </h1>
           <p className="text-xs text-muted-foreground">
-            Métricas em tempo real da operação WhatsApp (Fase 1 + 1.5 + 2).
+            Métricas em tempo real da operação no WhatsApp.
           </p>
         </div>
-        <Link href="/dashboard/conversations">
-          <Button size="sm">Abrir Caixa de Entrada</Button>
+        <Link
+          href="/dashboard/conversations"
+          className="inline-flex h-8 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Abrir Caixa de Entrada
         </Link>
       </div>
 
@@ -162,17 +165,26 @@ export default async function DashboardPage() {
               Conversas urgentes ou aguardando resposta da equipe.
             </p>
           </div>
-          <Link href="/dashboard/conversations">
-            <Button size="sm" variant="outline">
-              Ver inbox
-            </Button>
+          <Link
+            href="/dashboard/conversations"
+            className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-transparent px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Ver inbox
           </Link>
         </CardHeader>
         <CardContent>
           {attention.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Nenhuma conversa aguardando atenção agora.
-            </p>
+            <div className="flex items-center gap-3 rounded-lg border border-dashed border-border bg-background/40 px-4 py-5">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+              <div>
+                <p className="text-sm font-medium">
+                  Nenhuma conversa aguardando atenção
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  A fila está limpa. Novas urgências aparecem aqui em tempo real.
+                </p>
+              </div>
+            </div>
           ) : (
             <ul className="divide-y divide-border">
               {attention.map((item) => (

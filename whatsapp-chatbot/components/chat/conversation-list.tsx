@@ -87,6 +87,7 @@ export function ConversationList({
               key={f.id}
               type="button"
               onClick={() => setActiveFilter(f.id)}
+              aria-pressed={activeFilter === f.id}
               className={cn(
                 "rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
                 activeFilter === f.id
@@ -116,6 +117,7 @@ export function ConversationList({
                 key={conv.id}
                 type="button"
                 onClick={() => onSelect(conv.id)}
+                aria-current={isSelected ? "true" : undefined}
                 className={cn(
                   "w-full text-left px-3 py-3 transition-colors flex items-start gap-2.5 cursor-pointer",
                   isSelected

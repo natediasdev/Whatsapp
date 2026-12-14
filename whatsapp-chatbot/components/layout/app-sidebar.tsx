@@ -11,7 +11,6 @@ import {
   Loader2,
   LogOut,
   MessageSquare,
-  Settings,
   Smartphone,
   Sparkles,
 } from "lucide-react";
@@ -32,32 +31,38 @@ const navItems = [
   {
     href: "/dashboard/conversations",
     label: "Conversas",
+    mobileLabel: "Inbox",
     icon: MessageSquare,
   },
   {
     href: "/dashboard",
     label: "Dashboard",
+    mobileLabel: "Painel",
     icon: LayoutDashboard,
     exact: true,
   },
   {
     href: "/dashboard/crm",
     label: "CRM Kanban",
+    mobileLabel: "CRM",
     icon: Kanban,
   },
   {
     href: "/dashboard/agenda",
     label: "Agenda",
+    mobileLabel: "Agenda",
     icon: Calendar,
   },
   {
     href: "/dashboard/agent",
     label: "Configurar IA",
+    mobileLabel: "IA",
     icon: Bot,
   },
   {
     href: "/dashboard/whatsapp",
     label: "WhatsApp",
+    mobileLabel: "WhatsApp",
     icon: Smartphone,
   },
 ];
@@ -196,11 +201,12 @@ export function AppSidebar({
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  "flex items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
                   isActive
-                    ? "bg-primary/15 text-primary border border-primary/25"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    ? "border-primary/25 bg-primary/15 text-primary"
+                    : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
                 )}
               >
                 <span className="flex items-center gap-2.5">
@@ -225,6 +231,7 @@ export function AppSidebar({
               type="button"
               onClick={handleSignOut}
               title="Sair"
+              aria-label="Sair da conta"
               className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
@@ -234,8 +241,8 @@ export function AppSidebar({
       </aside>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 flex h-14 items-center justify-around border-t border-border bg-card/95 backdrop-blur px-2">
-        {navItems.slice(0, 5).map((item) => {
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-bottom))] items-center justify-around border-t border-border bg-card/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+        {navItems.map((item) => {
           const isActive = item.exact
             ? pathname === item.href
             : pathname.startsWith(item.href);
@@ -244,8 +251,10 @@ export function AppSidebar({
             <Link
               key={item.href}
               href={item.href}
+              title={item.label}
+              aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium",
+                "flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium transition-colors",
                 isActive ? "text-primary" : "text-muted-foreground"
               )}
             >
@@ -262,22 +271,10 @@ export function AppSidebar({
                   />
                 )}
               </span>
-              <span>{item.label.split(" ")[0]}</span>
+              <span>{item.mobileLabel}</span>
             </Link>
           );
         })}
-        <Link
-          href="/dashboard/whatsapp"
-          className={cn(
-            "flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium",
-            pathname.startsWith("/dashboard/whatsapp")
-              ? "text-primary"
-              : "text-muted-foreground"
-          )}
-        >
-          <Settings className="h-4 w-4" />
-          <span>Config</span>
-        </Link>
       </nav>
     </>
   );

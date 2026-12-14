@@ -1,18 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { formatClockTime, formatRelativeTime } from "@/lib/utils";
 
-/**
- * Renderiza tempo relativo apenas após hidratação no cliente,
- * evitando mismatch entre Date.now() do servidor e do navegador.
- */
-export function RelativeTime({ date }: { date: string | null }) {
-  const [mounted, setMounted] = useState(false);
+const emptySubscribe = () => () => {};
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+/**
+ * `false` no servidor e `true` após a hidratação, sem setState em efeito.
+ * Evita mismatch de horário entre servidor e navegador.
+ */
+function useMounted() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
+
+export function RelativeTime({ date }: { date: string | null }) {
+  const mounted = useMounted();
 
   if (!mounted || !date) {
     return <span className="opacity-0">--</span>;
@@ -21,16 +27,8 @@ export function RelativeTime({ date }: { date: string | null }) {
   return <span>{formatRelativeTime(date)}</span>;
 }
 
-/**
- * Renderiza horário local apenas após hidratação no cliente,
- * evitando diferenças de fuso horário entre servidor (UTC) e cliente.
- */
 export function ClockTime({ date }: { date: string }) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useMounted();
 
   if (!mounted) {
     return <span className="opacity-0">--:--</span>;

@@ -205,3 +205,45 @@ npm run build
 - Conexões feitas antes desta atualização precisam ser refeitas para conceder o novo escopo de leitura da lista de calendários; a tela orienta a reconectar se a listagem falhar.
 - O botão **Testar conexão** cobre a lacuna de status: antes a tela mostrava “Conectado” apenas pela existência do refresh token, mesmo se ele tivesse sido revogado.
 
+---
+
+## 2026-12-14 — Polimento de UI e páginas públicas para a verificação do Google
+
+### Decisões
+
+- Polimento concentrado em `app/globals.css` (tokens e base), sem criar sistema de temas: o app continua com tema escuro fixo no `<html class="dark">`.
+- A política de privacidade é uma **rota pública** (`/politica-de-privacidade`), fora do `/dashboard` protegido por `proxy.ts`, e cobre LGPD + escopos do Google Calendar.
+- A justificativa dos escopos e o roteiro do vídeo de verificação ficam em `docs/GOOGLE_OAUTH_VERIFICATION.md`, sem duplicar o conteúdo na UI.
+- Os skeletons de rota foram adicionados em todas as páginas do dashboard para eliminar o flash de tela vazia.
+- Erros de lint de `set-state-in-effect` foram resolvidos: `client-time.tsx` passou a usar `useSyncExternalStore`; a sincronização intencional do perfil do cliente foi documentada com `eslint-disable-next-line`.
+
+### Arquivos alterados
+
+| Arquivo | Mudança |
+| :--- | :--- |
+| `app/globals.css` | `color-scheme`, scrollbars WebKit/Firefox, `::selection`, autofill escuro, fundo do `html` e cursor de botões |
+| `app/layout.tsx` | Metadados, `viewport` (`themeColor`) e classes base do `body` |
+| `app/icon.svg` | Favicon da marca (estrela verde) |
+| `app/politica-de-privacidade/page.tsx` | Política pública com seções LGPD e detalhamento dos três escopos do Google |
+| `app/auth/login/page.tsx` | Link para a política de privacidade e `autoComplete` nos campos |
+| `app/error.tsx`, `app/not-found.tsx` | Error boundary e 404 no tema escuro |
+| `app/dashboard/{loading,agenda/loading,agent/loading,whatsapp/loading}.tsx` | Skeletons por rota |
+| `components/layout/app-sidebar.tsx` | Nav mobile com todos os itens, rótulos curtos, `aria-current` e área segura |
+| `app/dashboard/layout.tsx` | Padding inferior da nav mobile com `env(safe-area-inset-bottom)` |
+| `components/ui/client-time.tsx` | `useSyncExternalStore` no lugar de `setState` em efeito |
+| `components/chat/*` | `aria-current`/`aria-expanded`/`aria-label`, scroll inicial sem animação e estado vazio do histórico |
+| `app/dashboard/page.tsx`, `app/dashboard/agenda/page.tsx`, `components/whatsapp/whatsapp-connection-panel.tsx` | CTAs sem `<Button>` dentro de `<Link>`, foco e `role="alert"` |
+| `docs/GOOGLE_OAUTH_VERIFICATION.md` | Justificativas PT/EN dos escopos, declarações de uso limitado, roteiro do vídeo e checklist |
+| `PROJECT_CONTEXT.md`, `docs/TECHNICAL_DOCUMENTATION.md` | Rotas públicas, estados de UI e referência ao guia de verificação |
+
+### Validações
+
+- `npx tsc --noEmit` ok.
+- `npx eslint app components lib` ok (sem os 3 erros anteriores de `react-hooks/set-state-in-effect`).
+- `npm run build` ok.
+
+### Pendências
+
+- Opcional: criar uma landing pública em `/` com descrição do produto (hoje `/` redireciona para o login) para reforçar a verificação do Google.
+- Publicar em domínio próprio e concluir a verificação OAuth antes de vender para clientes reais.
+

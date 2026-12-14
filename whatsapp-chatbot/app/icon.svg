@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="AI Workfork OS">
+  <rect width="64" height="64" rx="14" fill="#09090b"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#27272a"/>
+  <path d="M32 13.5l3.9 11.7 11.7 3.9-11.7 3.9L32 44.7l-3.9-11.7-11.7-3.9 11.7-3.9L32 13.5z" fill="#10b981"/>
+  <path d="M46 37.5l1.9 5.6 5.6 1.9-5.6 1.9-1.9 5.6-1.9-5.6-5.6-1.9 5.6-1.9 1.9-5.6z" fill="#34d399" opacity=".85"/>
+</svg>

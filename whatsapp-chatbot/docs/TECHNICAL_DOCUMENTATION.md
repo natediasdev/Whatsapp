@@ -76,11 +76,16 @@ flowchart TB
 ```text
 whatsapp-chatbot/
 ├── app/
-│   ├── layout.tsx                        # RootLayout (Dark Mode, fontes do sistema)
-│   ├── globals.css                       # Tailwind v4 + tokens Shadcn UI
+│   ├── layout.tsx                        # RootLayout (Dark Mode, metadados e viewport)
+│   ├── globals.css                       # Tailwind v4 + tokens + scrollbar/seleção/autofill
+│   ├── icon.svg                          # Favicon da marca
 │   ├── page.tsx                          # Redireciona "/" -> "/dashboard/conversations"
+│   ├── error.tsx                         # Error boundary global (tema escuro)
+│   ├── not-found.tsx                     # Página 404 (tema escuro)
 │   ├── auth/
-│   │   └── login/page.tsx                # Tela de login (Supabase Auth)
+│   │   └── login/page.tsx                # Tela de login (Supabase Auth) + link da política
+│   ├── politica-de-privacidade/
+│   │   └── page.tsx                      # Política pública (LGPD + escopos Google)
 │   ├── api/
 │   │   ├── webhooks/evolution/route.ts   # Webhook de entrada da Evolution API
 │   │   ├── messages/send/route.ts        # Envio manual de mensagens pelo atendente
@@ -89,21 +94,27 @@ whatsapp-chatbot/
 │   │       └── callback/route.ts         # Troca código por refresh token e salva na empresa
 │   └── dashboard/
 │       ├── layout.tsx                    # Shell autenticado (Sidebar + Mobile Nav)
+│       ├── loading.tsx                   # Skeleton da visão operacional
 │       ├── page.tsx                      # Visão operacional (view conversation_analytics_summary)
 │       ├── conversations/
 │       │   ├── page.tsx                  # Inbox 3 colunas (Server Component)
 │       │   ├── loading.tsx               # Skeleton da rota do Inbox
 │       │   └── actions.ts                # Server Actions (Assumir/Devolver IA, Urgência, Perfil, Rascunho IA)
-│       ├── agent/page.tsx                # Configuração da IA (/dashboard/agent)
+│       ├── agent/
+│       │   ├── page.tsx                  # Configuração da IA (/dashboard/agent)
+│       │   ├── loading.tsx               # Skeleton das configurações da IA
+│       │   └── actions.ts                # saveAiSettingsAction
 │       ├── crm/
 │       │   ├── page.tsx                  # Kanban de leads (Server Component)
 │       │   ├── loading.tsx               # Skeleton do Kanban
 │       │   └── actions.ts                # updateLeadStageAction (drag-and-drop)
 │       ├── agenda/
 │       │   ├── page.tsx                  # Agenda + conexão/seletor de calendário Google
+│       │   ├── loading.tsx               # Skeleton da agenda
 │       │   └── actions.ts                # Conectar/desconectar, testar conexão e escolher calendário
 │       └── whatsapp/
 │           ├── page.tsx                  # Painel de conexão / QR Code
+│           ├── loading.tsx               # Skeleton do painel WhatsApp
 │           └── actions.ts                # Estado, QR e logout da instância Evolution
 ├── components/
 │   ├── ui/                               # Primitivos Shadcn UI + client-time.tsx + skeleton.tsx
@@ -153,6 +164,7 @@ whatsapp-chatbot/
 ├── PROJECT_CONTEXT.md                    # Resumo executivo de contexto do produto
 └── docs/
     ├── TECHNICAL_DOCUMENTATION.md        # Este documento
+    ├── GOOGLE_OAUTH_VERIFICATION.md      # Justificativas de escopo e roteiro de verificação
     └── DEVELOPMENT_LOG.md                # Diário de decisões, entregas e pendências
 ```
 
@@ -229,6 +241,12 @@ Definidas em `supabase/migrations/0001_initial_schema.sql` e protegidas por RLS 
 - **Gerar QR Code** chama `GET /instance/connect/{instance}` e mostra o `base64` em um painel branco.
 - Enquanto o QR está visível, o cliente faz polling de 6s; quando o estado vira `open`, o QR é removido, `companies.whatsapp_connected` é atualizado e a sidebar reflete a conexão.
 - **Desconectar** executa `DELETE /instance/logout/{instance}` e marca `whatsapp_connected = false`.
+
+### 5.7. Páginas públicas e estados de UI
+- `/politica-de-privacidade` é pública (fora do `/dashboard` protegido por `proxy.ts`), descreve o tratamento de dados pela LGPD e lista os três escopos do Google Calendar usados na agenda.
+- `/auth/login` traz o link para a política; a página de login é o ponto de entrada público para a verificação OAuth.
+- `app/error.tsx` e `app/not-found.tsx` cobrem erros e 404 no tema escuro; cada rota do dashboard tem `loading.tsx` com skeleton próprio.
+- Tema escuro fixo no `<html class="dark">` com `color-scheme: dark`, scrollbars escuras (WebKit e Firefox), `::selection`, autofill escuro e `viewport.themeColor`. Detalhes em `app/globals.css`.
 
 ---
 
@@ -361,5 +379,5 @@ npm run dev
 4. Preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` (e `GOOGLE_REDIRECT_URI` se quiser fixar a URL).
 5. Abra `/dashboard/agenda` e clique em **Conectar Google Calendar**.
 6. Se o app OAuth estiver em modo *Testing*, adicione os e-mails de teste e lembre que o refresh token expira em ~7 dias.
-7. Para vender a clientes reais, publique o app OAuth e conclua a verificação do Google para os escopos de calendário (política de privacidade, domínio autorizado e justificativa dos escopos). Em produção o refresh token não expira por tempo.
+7. Para vender a clientes reais, publique o app OAuth e conclua a verificação do Google para os escopos de calendário. A política pública fica em `/politica-de-privacidade` e as justificativas dos escopos + roteiro do vídeo estão em `docs/GOOGLE_OAUTH_VERIFICATION.md`. Em produção o refresh token não expira por tempo.
 8. A Google Calendar API é gratuita; não há cobrança por evento criado ou consulta (existem cotas generosas por projeto/usuário).

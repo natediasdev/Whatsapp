@@ -299,6 +299,8 @@ export function ConversationsWorkspace({
               <button
                 type="button"
                 onClick={() => setShowProfileDrawer((v) => !v)}
+                aria-expanded={showProfileDrawer}
+                aria-label={showProfileDrawer ? "Fechar perfil do lead" : "Abrir perfil do lead"}
                 className="lg:hidden inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-accent"
               >
                 <Info className="h-3.5 w-3.5" />

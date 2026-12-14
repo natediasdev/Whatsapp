@@ -140,6 +140,9 @@ O operador humano pode visualizar todas as conversas em tempo real, assumir o at
 
 ### Rotas Secundárias
 - Nenhum placeholder. `/dashboard/crm`, `/dashboard/agenda` e `/dashboard/whatsapp` estão implementadas.
+- `/politica-de-privacidade`: página pública (sem login) com a política LGPD e o detalhamento dos escopos do Google, usada na verificação OAuth.
+- `app/error.tsx` e `app/not-found.tsx`: telas de erro e 404 no tema escuro; `loading.tsx` em todas as rotas do dashboard.
+- **Polimento visual:** tema escuro fixo com `color-scheme`, scrollbars escuras (WebKit/Firefox), seleção de texto, autofill e `themeColor`, além de foco visível e navegação mobile com área segura.
 
 ---
 
