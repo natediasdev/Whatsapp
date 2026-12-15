@@ -21,7 +21,19 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-marketing: var(--font-instrument-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-instrument-serif), ui-serif, Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --color-paper: #f4f1ea;
+  --color-paper-deep: #ebe6da;
+  --color-ink: #141613;
+  --color-graphite: #4a4e47;
+  --color-line: #d9d3c6;
+  --color-forest: #14532d;
+  --color-forest-ink: #f6f3ea;
+  --color-jade: #9fc7b8;
+  --color-night: #0d1411;
+  --color-night-line: #26302b;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -142,4 +154,24 @@
     box-shadow: 0 0 0 1000px var(--background) inset;
     caret-color: var(--foreground);
   }
+}
+
+/*
+ * A landing pública vive sobre a mesma raiz escura do painel. Este bloco dá à
+ * página clara a barra de rolagem, a seleção de texto e o fundo de overscroll
+ * que combinam com o papel — o painel continua escuro.
+ */
+.marketing-surface {
+  --scrollbar-thumb: #c6bfb0;
+  --scrollbar-thumb-hover: #a9a294;
+}
+
+.marketing-surface ::selection {
+  background-color: color-mix(in oklab, #14532d 16%, transparent);
+  color: #141613;
+}
+
+html:has(.marketing-surface),
+body:has(.marketing-surface) {
+  background-color: #f4f1ea;
 }
